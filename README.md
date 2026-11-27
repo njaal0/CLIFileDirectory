@@ -39,13 +39,11 @@ curl -fsSL https://raw.githubusercontent.com/njaal0/CLIFileDirectory/main/instal
 navcd
 ```
 
-Det er alt. Installasjonen bygger `filenav` og legger `navcd`-kommandoen inn i shell-configen din (`~/.zshrc`, `~/.bashrc`/`~/.bash_profile`, eller fish), så du slipper å redigere den selv. Shell oppdages automatisk; overstyr med f.eks. `./install.sh bash`.
+Installasjonen bygger `filenav` og legger `navcd`-kommandoen inn i shell-configen din (`~/.zshrc`, `~/.bashrc`/`~/.bash_profile`, eller fish), så du slipper å redigere den selv. Shell oppdages automatisk; overstyr med f.eks. `./install.sh bash`.
 
 Kjøres installasjonen på nytt, oppdateres den eksisterende blokken i stedet for å legge til en ny.
 
 **Avinstallere:** `filenav uninstall` (fjerner kun blokken installasjonen la til).
-
-> **Hvorfor en shell-funksjon?** Et program kan ikke endre mappen til shellet som startet det. `navcd` er derfor en liten shell-funksjon som kjører `filenav` og `cd`-er til stien den skriver ut. `filenav install` skriver denne funksjonen for deg — se den med `filenav init zsh`.
 
 ---
 
