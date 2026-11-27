@@ -1,74 +1,86 @@
 # CLIFileDirectory
 
-En liten CLI-applikasjon for å jobbe litt med `os` og fil-navigasjon i Go.
+En liten terminal-filutforsker skrevet i Go. Naviger i filsystemet med piltastene, se innholdet i filer og mapper direkte, og bli `cd`-et inn i mappen du står i når du avslutter.
 
-Prosjektet er fortsatt ganske *bare-bones* og uferdig, men det fungerer å navigere i filsystemet direkte fra terminalen, og man blir `cd`-et inn i mappen man står i når programmet avsluttes.
+```
+ 📁 ~/Desktop/Go/CLIFileDirectory               2 folders · 3 files · 3 hidden  sort: name
+──────────────────────────────────────────────┬────────────────────────────────────────────
+  cmd/                          Nov 27 19:40  │ internal/
+▶ internal/                     Nov 27 19:43  │ 5 items
+  go.mod                1.1 KB  Nov 27 19:43  │
+  go.sum                4.0 KB  Sep 18  2025  │ fs/
+  README.md             1.1 KB  Jan  8 14:33  │ shell/
+──────────────────────────────────────────────┴────────────────────────────────────────────
+ 2/5  drwxr-xr-x  Nov 27 19:43
+ ↑↓ move   → open   ← up   / search   n folder   f file   r rename   ? help   q cd & quit
+```
 
 ---
 
-## Funksjoner
+## Installasjon
 
-- Piltast-navigasjon
-- Gå inn og ut av mapper
-- Starter i mappen der programmet kjøres
+Krever Go **1.24+**.
 
----
+Fra en klone av repoet:
 
-## Nødvendigheter
-
-- Go **1.20+**
-
----
-
-
-## For å bruke
-
-1. Klon repoet
-2. I root-mappen til repoet:
 ```shell
-
-go install ./cmd/clifiledirectory
-```
-```shell
-
-mv ~/go/bin/clifiledirectory ~/go/bin/filenav
-```
-3. Sjekk:
-```shell
-
-echo $PATH | grep go/bin
+./install.sh        # eller: make install
 ```
 
-4. Hvis ingenting printer, legg til dette i din shell-config (ellers hopp over dette):
-```shell
+Uten å klone:
 
-export PATH="$HOME/go/bin:$PATH"
+```shell
+curl -fsSL https://raw.githubusercontent.com/njaal0/CLIFileDirectory/main/install.sh | sh
 ```
 
-5. 
+Åpne en ny terminal, og kjør:
+
 ```shell
-
-nano ~/.zshrc #eller ~/.bashrc
-```
-6. legg til denne shell-funksjonen nederst:
-```shell
-
-navcd() {
-     local dir
-     dir="$(command filenav)"
-     if [[ -n "$dir" && -d "$dir" ]]; then
-     cd "$dir"
-     fi
-}
-```
-
-7. Reload shell:
-```shell
-
-source ~/.zshrc #eller source ~/.bashrc
-```
-8. Kjør:
-```shell
-
 navcd
+```
+
+Det er alt. Installasjonen bygger `filenav` og legger `navcd`-kommandoen inn i shell-configen din (`~/.zshrc`, `~/.bashrc`/`~/.bash_profile`, eller fish), så du slipper å redigere den selv. Shell oppdages automatisk; overstyr med f.eks. `./install.sh bash`.
+
+Kjøres installasjonen på nytt, oppdateres den eksisterende blokken i stedet for å legge til en ny.
+
+**Avinstallere:** `filenav uninstall` (fjerner kun blokken installasjonen la til).
+
+> **Hvorfor en shell-funksjon?** Et program kan ikke endre mappen til shellet som startet det. `navcd` er derfor en liten shell-funksjon som kjører `filenav` og `cd`-er til stien den skriver ut. `filenav install` skriver denne funksjonen for deg — se den med `filenav init zsh`.
+
+---
+
+## Bruk
+
+```shell
+navcd             # start i nåværende mappe
+navcd ~/Projects  # start i en annen mappe
+```
+
+Trykk `?` i programmet for full oversikt.
+
+| Tast | Handling |
+|---|---|
+| `↑` `↓` / `k` `j` | Flytt markering |
+| `→` / `l` / `Enter` | Åpne mappe |
+| `←` / `h` / `Backspace` | Gå til foreldremappe |
+| `g` / `G`, `PgUp` / `PgDn` | Topp / bunn, side opp / ned |
+| `~` | Gå til hjemmemappen |
+| `/` | Filtrer på navn (`Enter` beholder filteret, `Esc` fjerner det) |
+| `.` | Vis / skjul skjulte filer |
+| `s` | Bytt sortering: navn, endret, størrelse |
+| `n` / `f` | Ny mappe / ny fil |
+| `r` | Gi nytt navn |
+| `d` | Flytt til papirkurven (spør først) |
+| `o` / `Enter` på fil | Åpne med standardprogram |
+| `y` | Kopier stien til utklippstavlen |
+| `q` | Avslutt og `cd` inn i mappen |
+| `Ctrl+C` | Avslutt uten å bytte mappe |
+
+---
+
+## Utvikling
+
+```shell
+make test   # kjør tester
+make build  # bygg til ./bin/filenav
 ```

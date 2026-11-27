@@ -1,274 +1,300 @@
 package ui
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"github.com/aymanbagabas/go-osc52/v2"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
 )
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-
 	case tea.WindowSizeMsg:
-		m.viewportHeight = msg.Height - 6
-		if m.viewportHeight < 1 {
-			m.viewportHeight = 1
-		}
-		m.viewportWidth = msg.Width
-
-		maxOffset := len(m.Entries) - m.viewportHeight
-		if maxOffset < 0 {
-			maxOffset = 0
-		}
-
-		if m.ScrollOffset > maxOffset {
-			m.ScrollOffset = maxOffset
-		}
+		m.width, m.height = msg.Width, msg.Height
+		m.clampScroll()
 
 	case tea.KeyMsg:
-		// While in search mode, intercept runes/backspace; pass navigation through.
-		if m.Searching {
-			switch msg.Type {
-			case tea.KeyEsc:
-				m.Searching = false
-				m.SearchQuery = ""
-				m.Entries = m.AllEntries
-				m.SelectedIdx = 0
-				m.ScrollOffset = 0
-
-			case tea.KeyBackspace, tea.KeyDelete:
-				if len(m.SearchQuery) > 0 {
-					m.SearchQuery = m.SearchQuery[:len(m.SearchQuery)-1]
-					m.Entries = filterEntries(m.AllEntries, m.SearchQuery)
-					m.SelectedIdx = 0
-					m.ScrollOffset = 0
-				}
-
-			case tea.KeyRunes:
-				m.SearchQuery += string(msg.Runes)
-				m.Entries = filterEntries(m.AllEntries, m.SearchQuery)
-				m.SelectedIdx = 0
-				m.ScrollOffset = 0
-
-			case tea.KeyUp:
-				if m.SelectedIdx > 0 {
-					m.SelectedIdx--
-					if m.SelectedIdx < m.ScrollOffset {
-						m.ScrollOffset = m.SelectedIdx
-					}
-				}
-
-			case tea.KeyDown:
-				if m.SelectedIdx < len(m.Entries)-1 {
-					m.SelectedIdx++
-					if m.SelectedIdx >= m.ScrollOffset+m.viewportHeight {
-						m.ScrollOffset++
-					}
-				}
-
-			case tea.KeyRight:
-				if len(m.Entries) == 0 {
-					break
-				}
-				entry := m.Entries[m.SelectedIdx]
-				if !entry.IsDir() {
-					break
-				}
-				fullPath := filepath.Join(m.CurrentPath, entry.Name())
-				newEntries, err := fs.ListEntries(fullPath)
-				if err != nil {
-					break
-				}
-				m.History = append(m.History, m.CurrentPath)
-				m.CurrentPath = fullPath
-				m.AllEntries = newEntries
-				m.Entries = newEntries
-				m.Searching = false
-				m.SearchQuery = ""
-				m.SelectedIdx = 0
-				m.ScrollOffset = 0
-			}
-			return m, nil
-		}
-
-		// While in rename mode, intercept all keys for the input.
-		if m.Renaming {
-			switch msg.Type {
-			case tea.KeyEsc:
-				m.Renaming = false
-				m.RenameTo = ""
-
-			case tea.KeyEnter:
-				if m.RenameTo != "" && len(m.Entries) > 0 {
-					oldPath := filepath.Join(m.CurrentPath, m.Entries[m.SelectedIdx].Name())
-					newPath := filepath.Join(m.CurrentPath, m.RenameTo)
-					if err := fs.RenameEntry(oldPath, newPath); err == nil {
-						if entries, err := fs.ListEntries(m.CurrentPath); err == nil {
-							m.Entries = entries
-						}
-					}
-				}
-				m.Renaming = false
-				m.RenameTo = ""
-
-			case tea.KeyBackspace, tea.KeyDelete:
-				if len(m.RenameTo) > 0 {
-					m.RenameTo = m.RenameTo[:len(m.RenameTo)-1]
-				}
-
-			case tea.KeyRunes:
-				m.RenameTo += string(msg.Runes)
-			}
-			return m, nil
-		}
-
-		// While in folder-creation mode, intercept all keys for the input.
-		if m.CreatingFolder {
-			switch msg.Type {
-			case tea.KeyEsc:
-				m.CreatingFolder = false
-				m.NewFolderName = ""
-
-			case tea.KeyEnter:
-				if m.NewFolderName != "" {
-					newPath := filepath.Join(m.CurrentPath, m.NewFolderName)
-					if err := fs.CreateDir(newPath); err == nil {
-						if entries, err := fs.ListEntries(m.CurrentPath); err == nil {
-							m.Entries = entries
-						}
-					}
-				}
-				m.CreatingFolder = false
-				m.NewFolderName = ""
-
-			case tea.KeyBackspace, tea.KeyDelete:
-				if len(m.NewFolderName) > 0 {
-					m.NewFolderName = m.NewFolderName[:len(m.NewFolderName)-1]
-				}
-
-			case tea.KeyRunes:
-				m.NewFolderName += string(msg.Runes)
-			}
-			return m, nil
-		}
-
-		switch msg.String() {
-
-		case "c":
+		if msg.Type == tea.KeyCtrlC {
+			// Quit without changing directory.
 			m.ShouldPrintPath = false
-
-		case "q":
-			m.ShouldPrintPath = true
 			return m, tea.Quit
-
-		case "n":
-			m.CreatingFolder = true
-			m.NewFolderName = ""
-
-		case "/":
-			m.Searching = true
-			m.SearchQuery = ""
-			m.Entries = m.AllEntries
-			m.SelectedIdx = 0
-			m.ScrollOffset = 0
-
-		case "r":
-			if len(m.Entries) > 0 {
-				m.Renaming = true
-				m.RenameTo = m.Entries[m.SelectedIdx].Name()
-			}
-
-		case "up":
-			if m.SelectedIdx > 0 {
-				m.SelectedIdx--
-				if m.SelectedIdx < m.ScrollOffset {
-					m.ScrollOffset = m.SelectedIdx
-				}
-			}
-
-		case "down":
-			if m.SelectedIdx < len(m.Entries)-1 {
-				m.SelectedIdx++
-				if m.SelectedIdx >= m.ScrollOffset+m.viewportHeight {
-					m.ScrollOffset++
-				}
-			}
-
-		case "right":
-			if len(m.Entries) == 0 {
-				return m, nil
-			}
-
-			entry := m.Entries[m.SelectedIdx]
-
-			if !entry.IsDir() {
-				return m, nil
-			}
-
-			fullPath := filepath.Join(m.CurrentPath, entry.Name())
-			newEntries, err := fs.ListEntries(fullPath)
-
-			if err != nil {
-				return m, nil
-			}
-
-			m.History = append(m.History, m.CurrentPath)
-			m.CurrentPath = fullPath
-			m.AllEntries = newEntries
-			m.Entries = newEntries
-			m.SelectedIdx = 0
-			m.ScrollOffset = 0
-
-		case "left":
-			var targetPath string
-
-			if len(m.History) > 0 {
-				targetPath = m.History[len(m.History)-1]
-				m.History = m.History[:len(m.History)-1]
-			} else {
-				parent := filepath.Dir(m.CurrentPath)
-
-				if parent == m.CurrentPath {
-					return m, nil
-				}
-
-				targetPath = parent
-
-			}
-
-			newEntries, err := fs.ListEntries(targetPath)
-			if err != nil {
-				return m, nil
-			}
-
-			m.CurrentPath = targetPath
-			m.AllEntries = newEntries
-			m.Entries = newEntries
-			m.SelectedIdx = 0
-			m.ScrollOffset = 0
 		}
 
+		switch m.mode {
+		case modeSearch:
+			m.updateSearch(msg)
+		case modeNewDir, modeNewFile, modeRename:
+			m.updateInput(msg)
+		case modeConfirmDelete:
+			m.updateConfirmDelete(msg)
+		case modeHelp:
+			m.mode = modeNormal
+		default:
+			return m.updateNormal(msg)
+		}
 	}
-
 	return m, nil
 }
 
-func filterEntries(entries []os.DirEntry, query string) []os.DirEntry {
-	if query == "" {
-		return entries
-	}
-	q := strings.ToLower(query)
-	var result []os.DirEntry
-	for _, e := range entries {
-		if strings.Contains(strings.ToLower(e.Name()), q) {
-			result = append(result, e)
+func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.clearMessage()
+	page := m.listHeight()
+
+	switch msg.String() {
+	case "q":
+		m.ShouldPrintPath = true
+		return m, tea.Quit
+
+	case "?":
+		m.mode = modeHelp
+
+	case "up", "k":
+		m.moveSelection(-1)
+	case "down", "j":
+		m.moveSelection(1)
+	case "pgup", "ctrl+b":
+		m.moveSelection(-page)
+	case "pgdown", "ctrl+f", " ":
+		m.moveSelection(page)
+	case "home", "g":
+		m.moveSelection(-len(m.Entries))
+	case "end", "G":
+		m.moveSelection(len(m.Entries))
+
+	case "right", "l", "enter":
+		e, ok := m.selected()
+		if !ok {
+			break
+		}
+		if e.IsDir {
+			m.loadDir(filepath.Join(m.CurrentPath, e.Name), "")
+		} else if msg.String() == "enter" {
+			m.openExternal(m.selectedPath())
+		}
+
+	case "left", "h", "backspace":
+		m.goUp()
+
+	case "~":
+		if home, err := os.UserHomeDir(); err == nil {
+			m.loadDir(home, "")
+		}
+
+	case "esc":
+		if m.filter != "" {
+			m.filter = ""
+			m.reload("")
+		}
+
+	case "/":
+		m.mode = modeSearch
+		m.input.set(m.filter)
+
+	case ".":
+		m.showHidden = !m.showHidden
+		m.reload("")
+		if m.showHidden {
+			m.setInfo("showing hidden files")
+		} else {
+			m.setInfo("hiding hidden files")
+		}
+
+	case "s":
+		m.sortMode = m.sortMode.Next()
+		m.reload("")
+		m.setInfo("sorted by " + m.sortMode.String())
+
+	case "n":
+		m.mode = modeNewDir
+		m.input.set("")
+
+	case "f":
+		m.mode = modeNewFile
+		m.input.set("")
+
+	case "r":
+		if e, ok := m.selected(); ok {
+			m.mode = modeRename
+			m.input.set(e.Name)
+			if !e.IsDir {
+				m.input.selectStem()
+			}
+		}
+
+	case "d", "delete":
+		if _, ok := m.selected(); ok {
+			m.mode = modeConfirmDelete
+		}
+
+	case "o":
+		m.openExternal(m.selectedPath())
+
+	case "y":
+		p := m.selectedPath()
+		if err := copyToClipboard(p); err != nil {
+			m.setError(err)
+		} else {
+			m.setInfo("copied " + tildify(p))
 		}
 	}
-	if result == nil {
-		return []os.DirEntry{}
+	return m, nil
+}
+
+// goUp moves to the parent directory, keeping the folder we came from selected.
+func (m *Model) goUp() {
+	parent := filepath.Dir(m.CurrentPath)
+	if parent == m.CurrentPath {
+		return
 	}
-	return result
+	m.loadDir(parent, filepath.Base(m.CurrentPath))
+}
+
+func (m *Model) updateSearch(msg tea.KeyMsg) {
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.filter = ""
+		m.reload("")
+	case tea.KeyEnter:
+		m.mode = modeNormal
+		if m.filter != "" {
+			m.setInfo(fmt.Sprintf("%d matches · esc to clear filter", len(m.Entries)))
+		}
+	case tea.KeyUp:
+		m.moveSelection(-1)
+	case tea.KeyDown:
+		m.moveSelection(1)
+	case tea.KeyRight:
+		if e, ok := m.selected(); ok && e.IsDir {
+			m.mode = modeNormal
+			m.loadDir(filepath.Join(m.CurrentPath, e.Name), "")
+			return
+		}
+		m.input.handle(msg)
+	default:
+		if m.input.handle(msg) {
+			m.filter = m.input.String()
+			m.refreshVisible("")
+		}
+	}
+}
+
+func (m *Model) updateInput(msg tea.KeyMsg) {
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		return
+	case tea.KeyEnter:
+		m.submitInput()
+		return
+	}
+	m.input.handle(msg)
+}
+
+func (m *Model) submitInput() {
+	name := m.input.String()
+	if err := fs.ValidateName(name); err != nil {
+		m.setError(err)
+		return // stay in input mode so the name can be fixed
+	}
+	target := filepath.Join(m.CurrentPath, name)
+
+	var err error
+	var done string
+	switch m.mode {
+	case modeNewDir:
+		err = fs.CreateDir(target)
+		done = "created folder " + name
+	case modeNewFile:
+		err = fs.CreateFile(target)
+		done = "created file " + name
+	case modeRename:
+		e, _ := m.selected()
+		err = fs.RenameEntry(filepath.Join(m.CurrentPath, e.Name), target)
+		done = fmt.Sprintf("renamed %s → %s", e.Name, name)
+	}
+	if err != nil {
+		m.setError(err)
+		return
+	}
+
+	m.mode = modeNormal
+	// Make sure the result is visible even if it's hidden or filtered out.
+	if strings.HasPrefix(name, ".") {
+		m.showHidden = true
+	}
+	if m.filter != "" && !strings.Contains(strings.ToLower(name), strings.ToLower(m.filter)) {
+		m.filter = ""
+	}
+	m.reload(name)
+	m.setInfo(done)
+}
+
+func (m *Model) updateConfirmDelete(msg tea.KeyMsg) {
+	m.mode = modeNormal
+	if msg.String() != "y" && msg.String() != "Y" {
+		m.setInfo("delete cancelled")
+		return
+	}
+	e, ok := m.selected()
+	if !ok {
+		return
+	}
+	if err := fs.MoveToTrash(filepath.Join(m.CurrentPath, e.Name)); err != nil {
+		m.setError(err)
+		return
+	}
+	idx := m.SelectedIdx
+	m.reload("")
+	m.SelectedIdx = idx
+	m.clampScroll()
+	m.setInfo("moved " + e.Name + " to Trash")
+}
+
+// openExternal opens a file or folder with the system's default application.
+func (m *Model) openExternal(path string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", path)
+	case "windows":
+		cmd = exec.Command("cmd", "/c", "start", "", path)
+	default:
+		cmd = exec.Command("xdg-open", path)
+	}
+	if err := cmd.Start(); err != nil {
+		m.setError(fmt.Errorf("cannot open: %w", err))
+		return
+	}
+	go cmd.Wait() //nolint:errcheck // reap the child; result doesn't matter
+	m.setInfo("opened " + filepath.Base(path))
+}
+
+func copyToClipboard(s string) error {
+	if runtime.GOOS == "darwin" {
+		cmd := exec.Command("pbcopy")
+		cmd.Stdin = strings.NewReader(s)
+		return cmd.Run()
+	}
+	// OSC 52 asks the terminal itself to set the clipboard; works over SSH too.
+	_, err := osc52.New(s).WriteTo(os.Stderr)
+	return err
+}
+
+func tildify(p string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if p == home {
+			return "~"
+		}
+		if strings.HasPrefix(p, home+string(filepath.Separator)) {
+			return "~" + p[len(home):]
+		}
+	}
+	return p
 }

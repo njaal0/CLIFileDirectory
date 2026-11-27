@@ -11,34 +11,48 @@ import (
 // wrapper that captures the selected path).
 var renderer = lipgloss.NewRenderer(os.Stderr)
 
+// Palette (256-color). Everything in the UI is built from these.
+const (
+	colAccent   = lipgloss.Color("63")  // headers, labels, keys
+	colSelectBg = lipgloss.Color("62")  // selected row
+	colDir      = lipgloss.Color("69")  // directories
+	colText     = lipgloss.Color("252") // files
+	colBright   = lipgloss.Color("230") // text on dark/accent backgrounds
+	colMuted    = lipgloss.Color("241") // secondary info
+	colFaint    = lipgloss.Color("237") // separators
+	colInputBg  = lipgloss.Color("236") // text inputs
+	colWarn     = lipgloss.Color("168") // errors and destructive prompts
+)
+
 var (
-	headerStyle = renderer.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("63"))
+	headerStyle = renderer.NewStyle().Bold(true).Foreground(colAccent)
 
 	selectedStyle = renderer.NewStyle().
-			Foreground(lipgloss.Color("230")).
-			Background(lipgloss.Color("62")).
+			Foreground(colBright).
+			Background(colSelectBg).
 			Bold(true)
+	selectedMetaStyle = renderer.NewStyle().
+				Foreground(colBright).
+				Background(colSelectBg)
 
-	dirStyle = renderer.NewStyle().
-			Foreground(lipgloss.Color("69")).
-			Bold(true)
+	dirStyle     = renderer.NewStyle().Foreground(colDir).Bold(true)
+	fileStyle    = renderer.NewStyle().Foreground(colText)
+	hiddenStyle  = renderer.NewStyle().Foreground(colMuted)
+	symlinkStyle = renderer.NewStyle().Foreground(colDir).Italic(true)
+	matchStyle   = renderer.NewStyle().Foreground(colBright).Underline(true)
 
-	fileStyle = renderer.NewStyle().
-			Foreground(lipgloss.Color("252"))
+	footerStyle    = renderer.NewStyle().Foreground(colMuted)
+	keyStyle       = renderer.NewStyle().Foreground(colAccent).Bold(true)
+	separatorStyle = renderer.NewStyle().Foreground(colFaint)
+	lineNoStyle    = renderer.NewStyle().Foreground(colFaint)
+	previewStyle   = renderer.NewStyle().Foreground(colMuted)
 
-	footerStyle = renderer.NewStyle().
-			Foreground(lipgloss.Color("241"))
+	infoStyle  = renderer.NewStyle().Foreground(colAccent)
+	errorStyle = renderer.NewStyle().Foreground(colWarn).Bold(true)
 
-	separatorStyle = renderer.NewStyle().
-			Foreground(lipgloss.Color("237"))
+	inputLabelStyle = renderer.NewStyle().Foreground(colAccent).Bold(true)
+	inputStyle      = renderer.NewStyle().Foreground(colBright).Background(colInputBg)
+	cursorStyle     = renderer.NewStyle().Foreground(colInputBg).Background(colBright)
 
-	inputLabelStyle = renderer.NewStyle().
-			Foreground(lipgloss.Color("63")).
-			Bold(true)
-
-	inputStyle = renderer.NewStyle().
-			Foreground(lipgloss.Color("230")).
-			Background(lipgloss.Color("236"))
+	badgeStyle = renderer.NewStyle().Foreground(colBright).Background(colSelectBg).Padding(0, 1)
 )

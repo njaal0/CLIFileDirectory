@@ -2,7 +2,18 @@ package ui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+)
+
+const (
+	minPreviewWidth = 70 // below this terminal width the preview pane is hidden
+	sizeColWidth    = 8
+	dateColWidth    = 12
 )
 
 func (m *Model) View() string {
@@ -10,63 +21,508 @@ func (m *Model) View() string {
 		return ""
 	}
 
-	width := m.viewportWidth
-	if width == 0 {
+	width := m.width
+	if width <= 0 {
 		width = 80
 	}
+	rows := m.listHeight()
 
-	sep := separatorStyle.Render(strings.Repeat("─", width))
+	listW, previewW := width, 0
+	if width >= minPreviewWidth && m.mode != modeHelp {
+		listW = width * 55 / 100
+		previewW = width - listW - 1
+	}
 
 	var b strings.Builder
+	b.WriteString(m.viewHeader(width) + "\n")
+	b.WriteString(separator(listW, previewW, "┬") + "\n")
 
-	b.WriteString(headerStyle.Render("  📁 "+m.CurrentPath) + "\n")
-	b.WriteString(sep + "\n\n")
-
-	start := m.ScrollOffset
-
-	end := start + m.viewportHeight
-	if end > len(m.Entries) {
-		end = len(m.Entries)
+	if m.mode == modeHelp {
+		for _, line := range m.helpLines(width, rows) {
+			b.WriteString(line + "\n")
+		}
+	} else {
+		list := m.listLines(listW, rows)
+		var pre []string
+		if previewW > 0 {
+			pre = m.previewLines(previewW, rows)
+		}
+		divider := separatorStyle.Render("│")
+		for i := 0; i < rows; i++ {
+			b.WriteString(list[i])
+			if previewW > 0 {
+				b.WriteString(divider + pre[i])
+			}
+			b.WriteString("\n")
+		}
 	}
 
-	for i := start; i < end; i++ {
-		entry := m.Entries[i]
-		name := entry.Name()
+	b.WriteString(separator(listW, previewW, "┴") + "\n")
+	b.WriteString(m.viewStatus(width) + "\n")
+	b.WriteString(ansi.Truncate(m.viewFooter(width), width, ""))
+	return b.String()
+}
 
-		if entry.IsDir() {
+// ── header ──────────────────────────────────────────────────────────────
+
+func (m *Model) viewHeader(width int) string {
+	var dirs, files int
+	for _, e := range m.Entries {
+		if e.IsDir {
+			dirs++
+		} else {
+			files++
+		}
+	}
+	hidden := 0
+	if !m.showHidden {
+		for _, e := range m.all {
+			if e.IsHidden() {
+				hidden++
+			}
+		}
+	}
+
+	counts := fmt.Sprintf("%s · %s", plural(dirs, "folder"), plural(files, "file"))
+	if hidden > 0 {
+		counts += fmt.Sprintf(" · %d hidden", hidden)
+	}
+	right := footerStyle.Render(counts) + " " + badgeStyle.Render("sort: "+m.sortMode.String())
+	if m.filter != "" {
+		right = badgeStyle.Render("filter: "+m.filter) + " " + right
+	}
+	right += " "
+
+	// Breadcrumb: parent path muted, current folder highlighted.
+	path := tildify(m.CurrentPath)
+	parent, current := filepath.Split(path)
+	if current == "" { // filesystem root
+		parent, current = "", path
+	}
+	avail := width - ansi.StringWidth(right) - 5 // " 📁 " plus a gap
+	if avail < 10 {
+		right, avail = "", width-4
+	}
+	if w := ansi.StringWidth(parent + current); w > avail {
+		cut := w - avail + 1
+		if cut >= ansi.StringWidth(parent) {
+			parent = ""
+			current = ansi.Truncate(current, avail, "…")
+		} else {
+			parent = "…" + ansi.TruncateLeft(parent, cut, "")
+		}
+	}
+	left := " 📁 " + footerStyle.Render(parent) + headerStyle.Render(current)
+
+	return left + spaces(width-ansi.StringWidth(left)-ansi.StringWidth(right)) + right
+}
+
+func separator(listW, previewW int, junction string) string {
+	if previewW == 0 {
+		return separatorStyle.Render(strings.Repeat("─", listW))
+	}
+	return separatorStyle.Render(strings.Repeat("─", listW) + junction + strings.Repeat("─", previewW))
+}
+
+// ── file list ───────────────────────────────────────────────────────────
+
+func (m *Model) listLines(width, rows int) []string {
+	lines := make([]string, rows)
+
+	if len(m.Entries) == 0 {
+		msg := "  empty folder"
+		if m.filter != "" {
+			msg = "  no matches for “" + m.filter + "”"
+		} else if len(m.all) > 0 {
+			msg = "  only hidden files here · press . to show them"
+		}
+		lines[0] = footerStyle.Render(fit(msg, width))
+		for i := 1; i < rows; i++ {
+			lines[i] = spaces(width)
+		}
+		return lines
+	}
+
+	showSize := width >= 34
+	showDate := width >= 56
+	metaW := 0
+	if showSize {
+		metaW += sizeColWidth
+	}
+	if showDate {
+		metaW += 2 + dateColWidth
+	}
+	// Reserve a column for the scrollbar.
+	nameW := width - 2 - metaW - 2
+	thumbStart, thumbEnd := scrollThumb(len(m.Entries), rows, m.ScrollOffset)
+
+	for row := 0; row < rows; row++ {
+		i := m.ScrollOffset + row
+		bar := " "
+		if len(m.Entries) > rows {
+			if row >= thumbStart && row < thumbEnd {
+				bar = separatorStyle.Render("┃")
+			} else {
+				bar = separatorStyle.Render("│")
+			}
+		}
+		if i >= len(m.Entries) {
+			lines[row] = spaces(width-1) + bar
+			continue
+		}
+		e := m.Entries[i]
+
+		name := e.Name
+		if e.IsDir {
 			name += "/"
 		}
-
-		var line string
-		if i == m.SelectedIdx {
-			line = selectedStyle.Width(width).Render("▶ " + name)
-		} else if entry.IsDir() {
-			line = dirStyle.Render("  " + name)
-		} else {
-			line = fileStyle.Render("  " + name)
+		if e.IsSymlink {
+			name += " →"
 		}
-		b.WriteString(line + "\n")
+		name = fit(name, nameW)
+
+		meta := ""
+		if showSize {
+			size := ""
+			if !e.IsDir {
+				size = humanSize(e.Size)
+			}
+			meta += fmt.Sprintf("%*s", sizeColWidth, size)
+		}
+		if showDate {
+			meta += "  " + fmt.Sprintf("%-*s", dateColWidth, formatTime(e.ModTime))
+		}
+
+		if i == m.SelectedIdx {
+			lines[row] = selectedStyle.Render("▶ "+name) + selectedMetaStyle.Render(meta+" ") + bar
+			continue
+		}
+
+		style := fileStyle
+		switch {
+		case e.IsDir && e.IsHidden():
+			style = hiddenStyle.Bold(true)
+		case e.IsHidden():
+			style = hiddenStyle
+		case e.IsSymlink:
+			style = symlinkStyle
+		case e.IsDir:
+			style = dirStyle
+		}
+		lines[row] = "  " + m.highlight(name, style) + footerStyle.Render(meta+" ") + bar
+	}
+	return lines
+}
+
+// highlight renders name in style, underlining the part matching the filter.
+func (m *Model) highlight(name string, style lipgloss.Style) string {
+	if m.filter == "" {
+		return style.Render(name)
+	}
+	idx := strings.Index(strings.ToLower(name), strings.ToLower(m.filter))
+	end := idx + len(m.filter)
+	if idx < 0 || end > len(name) {
+		return style.Render(name)
+	}
+	return style.Render(name[:idx]) + matchStyle.Render(name[idx:end]) + style.Render(name[end:])
+}
+
+func scrollThumb(total, rows, offset int) (start, end int) {
+	if total <= rows {
+		return 0, 0
+	}
+	size := rows * rows / total
+	if size < 1 {
+		size = 1
+	}
+	start = offset * (rows - size) / (total - rows)
+	return start, start + size
+}
+
+// ── preview pane ────────────────────────────────────────────────────────
+
+func (m *Model) previewLines(width, rows int) []string {
+	lines := make([]string, 0, rows)
+	add := func(s string) {
+		if len(lines) < rows {
+			lines = append(lines, s)
+		}
+	}
+	inner := width - 2
+
+	e, ok := m.selected()
+	if ok {
+		p := m.currentPreview()
+		title := e.Name
+		if e.IsDir {
+			title += "/"
+		}
+		add(" " + headerStyle.Render(fit(title, inner)) + " ")
+
+		switch p.kind {
+		case previewDir:
+			add(" " + footerStyle.Render(fit(plural(len(p.entries), "item"), inner)) + " ")
+			add(spaces(width))
+			room := rows - len(lines)
+			for i, c := range p.entries {
+				if i == room-1 && len(p.entries) > room {
+					add(" " + footerStyle.Render(fit(fmt.Sprintf("… %d more", len(p.entries)-i), inner)) + " ")
+					break
+				}
+				name := c.Name
+				style := fileStyle
+				if c.IsDir {
+					name += "/"
+					style = dirStyle
+				}
+				if c.IsHidden() {
+					style = hiddenStyle
+				}
+				add(" " + style.Render(fit(name, inner)) + " ")
+			}
+			if len(p.entries) == 0 {
+				add(" " + footerStyle.Render(fit("empty folder", inner)) + " ")
+			}
+
+		case previewText:
+			add(" " + footerStyle.Render(fit(humanSize(e.Size)+" · "+formatTime(e.ModTime), inner)) + " ")
+			add(spaces(width))
+			if len(p.lines) == 0 || (len(p.lines) == 1 && p.lines[0] == "") {
+				add(" " + footerStyle.Render(fit("empty file", inner)) + " ")
+			}
+			for n, l := range p.lines {
+				no := fmt.Sprintf("%3d ", n+1)
+				add(" " + lineNoStyle.Render(no) + previewStyle.Render(fit(l, inner-len(no))) + " ")
+			}
+
+		case previewBinary:
+			add(" " + footerStyle.Render(fit(humanSize(e.Size)+" · "+formatTime(e.ModTime), inner)) + " ")
+			add(spaces(width))
+			add(" " + footerStyle.Render(fit("binary file · press o to open", inner)) + " ")
+
+		case previewError:
+			add(spaces(width))
+			add(" " + errorStyle.Render(fit(p.err, inner)) + " ")
+		}
 	}
 
-	for i := end - start; i < m.viewportHeight; i++ {
-		b.WriteString("\n")
+	for len(lines) < rows {
+		lines = append(lines, spaces(width))
 	}
+	return lines
+}
 
-	b.WriteString("\n" + sep + "\n")
+// ── status bar & footer ─────────────────────────────────────────────────
 
-	if m.Searching {
-		matchInfo := footerStyle.Render("  " + fmt.Sprintf("(%d matches)", len(m.Entries)))
-		prompt := inputLabelStyle.Render("  Search: ") + inputStyle.Render(m.SearchQuery+"█") + matchInfo
-		b.WriteString(prompt + "\n")
-	} else if m.CreatingFolder {
-		prompt := inputLabelStyle.Render("  New folder: ") + inputStyle.Render(m.NewFolderName+"█")
-		b.WriteString(prompt + "\n")
-	} else if m.Renaming {
-		prompt := inputLabelStyle.Render("  Rename to: ") + inputStyle.Render(m.RenameTo+"█")
-		b.WriteString(prompt + "\n")
+func (m *Model) viewStatus(width int) string {
+	left := ""
+	if e, ok := m.selected(); ok {
+		left = infoStyle.Render(fmt.Sprintf(" %d/%d", m.SelectedIdx+1, len(m.Entries)))
+		meta := "  " + e.Mode.String()
+		if !e.IsDir {
+			meta += "  " + humanSize(e.Size)
+		}
+		meta += "  " + formatTime(e.ModTime)
+		left += footerStyle.Render(meta)
 	} else {
-		b.WriteString(footerStyle.Render("  ↑↓ navigate   → open   ← back   / search   n new folder   r rename   q quit"))
+		left = infoStyle.Render(" 0/0")
 	}
 
-	return b.String()
+	right := ""
+	if m.message != "" {
+		style := infoStyle
+		if m.messageErr {
+			style = errorStyle
+		}
+		msgW := width - ansi.StringWidth(left) - 2
+		if msgW < width/2 {
+			left = ""
+			msgW = width - 2
+		}
+		right = style.Render(ansi.Truncate(m.message, msgW, "…")) + " "
+	}
+	gap := width - ansi.StringWidth(left) - ansi.StringWidth(right)
+	if gap < 0 {
+		left = ansi.Truncate(left, width-ansi.StringWidth(right), "")
+		gap = 0
+	}
+	return left + spaces(gap) + right
+}
+
+func (m *Model) viewFooter(width int) string {
+	prompt := func(label, hint string) string {
+		hint = footerStyle.Render("  " + hint)
+		return inputLabelStyle.Render(" "+label+" ") + m.input.view() + hint
+	}
+
+	switch m.mode {
+	case modeSearch:
+		return prompt("Search:", fmt.Sprintf("%d matches · ↵ keep filter · esc clear", len(m.Entries)))
+	case modeNewDir:
+		return prompt("New folder:", "↵ create · esc cancel")
+	case modeNewFile:
+		return prompt("New file:", "↵ create · esc cancel")
+	case modeRename:
+		return prompt("Rename to:", "↵ rename · esc cancel")
+	case modeConfirmDelete:
+		e, _ := m.selected()
+		return errorStyle.Render(" Move “"+ansi.Truncate(e.Name, width/2, "…")+"” to Trash?") +
+			footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · any other key cancels")
+	case modeHelp:
+		return footerStyle.Render(" press any key to close help")
+	}
+
+	hints := [][2]string{
+		{"↑↓", "move"}, {"→", "open"}, {"←", "up"}, {"/", "search"},
+		{"n", "folder"}, {"f", "file"}, {"r", "rename"}, {"d", "delete"},
+		{".", "hidden"}, {"s", "sort"},
+	}
+	if m.filter != "" {
+		hints = append([][2]string{{"esc", "clear filter"}}, hints...)
+	}
+	tail := []([2]string){{"?", "help"}, {"q", "cd & quit"}}
+
+	render := func(h [2]string) string {
+		return keyStyle.Render(h[0]) + footerStyle.Render(" "+h[1])
+	}
+	used := 0
+	for _, h := range tail {
+		used += ansi.StringWidth(render(h)) + 3
+	}
+	var parts []string
+	for _, h := range hints {
+		w := ansi.StringWidth(render(h)) + 3
+		if used+w > width {
+			break
+		}
+		parts = append(parts, render(h))
+		used += w
+	}
+	for _, h := range tail {
+		parts = append(parts, render(h))
+	}
+	return " " + strings.Join(parts, "   ")
+}
+
+// ── help ────────────────────────────────────────────────────────────────
+
+func (m *Model) helpLines(width, rows int) []string {
+	sections := []struct {
+		title string
+		keys  [][2]string
+	}{
+		{"Navigate", [][2]string{
+			{"↑ ↓  k j", "move selection"},
+			{"→  l  ↵", "open folder"},
+			{"←  h  ⌫", "go to parent folder"},
+			{"g  G", "jump to top / bottom"},
+			{"PgUp PgDn", "page up / down"},
+			{"~", "go to home folder"},
+		}},
+		{"Find & view", [][2]string{
+			{"/", "filter by name (↵ keep, esc clear)"},
+			{".", "show / hide hidden files"},
+			{"s", "cycle sort: name, modified, size"},
+			{"o  ↵ on file", "open with default app"},
+			{"y", "copy path to clipboard"},
+		}},
+		{"Manage", [][2]string{
+			{"n", "new folder"},
+			{"f", "new file"},
+			{"r", "rename"},
+			{"d", "move to Trash (asks first)"},
+		}},
+		{"Quit", [][2]string{
+			{"q", "quit and cd into this folder"},
+			{"ctrl+c", "quit and stay where you were"},
+		}},
+	}
+
+	var lines []string
+	lines = append(lines, "")
+	for _, s := range sections {
+		lines = append(lines, "  "+headerStyle.Render(s.title))
+		for _, k := range s.keys {
+			lines = append(lines, "    "+keyStyle.Render(fmt.Sprintf("%-14s", k[0]))+footerStyle.Render(k[1]))
+		}
+		lines = append(lines, "")
+	}
+
+	// Two columns when the terminal is too short for one.
+	if len(lines) > rows && width >= 90 {
+		half := (len(lines) + 1) / 2
+		for half < len(lines) && lines[half] != "" {
+			half++
+		}
+		left, right := lines[:half], lines[half:]
+		var merged []string
+		colW := width / 2
+		for i := 0; i < len(left) || i < len(right); i++ {
+			l, r := "", ""
+			if i < len(left) {
+				l = left[i]
+			}
+			if i < len(right) {
+				r = right[i]
+			}
+			merged = append(merged, l+spaces(colW-ansi.StringWidth(l))+r)
+		}
+		lines = merged
+	}
+
+	out := make([]string, rows)
+	for i := range out {
+		if i < len(lines) {
+			out[i] = ansi.Truncate(lines[i], width, "")
+		}
+	}
+	return out
+}
+
+// ── helpers ─────────────────────────────────────────────────────────────
+
+// fit truncates plain text to w cells and pads it to exactly w.
+func fit(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	s = ansi.Truncate(s, w, "…")
+	return s + spaces(w-ansi.StringWidth(s))
+}
+
+func spaces(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat(" ", n)
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+func humanSize(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+func formatTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	if t.Year() == time.Now().Year() {
+		return t.Format("Jan _2 15:04")
+	}
+	return t.Format("Jan _2  2006")
 }
