@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/njaal0/CLIFileDirectory/internal/state"
 )
 
 func keys(s string) tea.KeyMsg {
@@ -23,7 +24,7 @@ func newTestModel(t *testing.T, files int) (*Model, string) {
 	}
 	os.Mkdir(filepath.Join(dir, "sub"), 0755)
 	os.WriteFile(filepath.Join(dir, ".hidden"), nil, 0644)
-	m := NewModel(dir)
+	m := NewModel(dir, state.NewStore(filepath.Join(t.TempDir(), "places.json")))
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	return m, dir
 }
@@ -138,7 +139,7 @@ func TestViewFitsTerminal(t *testing.T) {
 	m, _ := newTestModel(t, 40)
 	for _, size := range [][2]int{{120, 30}, {80, 24}, {60, 15}, {30, 8}} {
 		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		for _, mode := range []mode{modeNormal, modeHelp, modeSearch} {
+		for _, mode := range []mode{modeNormal, modeHelp, modeSearch, modeJump, modeFind} {
 			m.mode = mode
 			lines := strings.Split(m.View(), "\n")
 			if len(lines) != size[1] {

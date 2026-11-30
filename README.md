@@ -52,7 +52,12 @@ Kjøres installasjonen på nytt, oppdateres den eksisterende blokken i stedet fo
 ```shell
 navcd             # start i nåværende mappe
 navcd ~/Projects  # start i en annen mappe
+navcd proj        # gå rett til et bokmerke eller en nylig brukt mappe
 ```
+
+`navcd proj` åpner mappen `proj` hvis den finnes der du står. Ellers går den rett til det beste treffet blant bokmerker og nylig brukte mapper. Bruk flere ord for å være mer presis, f.eks. `navcd jobb proj`: alle ordene må finnes i stien, og det siste må være i selve mappenavnet.
+
+Nylig brukte mapper er de du har avsluttet i med `q` eller hoppet til med `navcd <navn>`.
 
 Trykk `?` i programmet for full oversikt.
 
@@ -63,7 +68,11 @@ Trykk `?` i programmet for full oversikt.
 | `←` / `h` / `Backspace` | Gå til foreldremappe |
 | `g` / `G`, `PgUp` / `PgDn` | Topp / bunn, side opp / ned |
 | `~` | Gå til hjemmemappen |
+| `-` / `+` | Tilbake / frem |
+| `Tab` | Hopp til et bokmerke eller en nylig brukt mappe (`Ctrl+X` fjerner den fra listen) |
+| `b` | Legg til / fjern bokmerke for mappen du står i |
 | `/` | Filtrer på navn (`Enter` beholder filteret, `Esc` fjerner det) |
+| `F` | Søk i undermapper |
 | `.` | Vis / skjul skjulte filer |
 | `s` | Bytt sortering: navn, endret, størrelse |
 | `n` / `f` | Ny mappe / ny fil |

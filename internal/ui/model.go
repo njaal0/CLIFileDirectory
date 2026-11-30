@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
+	"github.com/njaal0/CLIFileDirectory/internal/state"
 )
 
 type mode int
@@ -18,6 +19,8 @@ const (
 	modeRename
 	modeConfirmDelete
 	modeHelp
+	modeJump
+	modeFind
 )
 
 // Rows used by everything except the file list: header, two separators,
@@ -46,13 +49,27 @@ type Model struct {
 	messageErr bool
 
 	preview previewState
+
+	back, forward []location
+
+	store  *state.Store
+	places state.Places // as last read from store
+	picker picker
+
+	helpOffset int
 }
 
-func NewModel(startPath string) *Model {
+func NewModel(startPath string, store *state.Store) *Model {
 	m := &Model{
 		CurrentPath: startPath,
 		height:      24,
 		width:       80,
+		store:       store,
+	}
+	if places, err := store.Load(); err != nil {
+		m.setError(err)
+	} else {
+		m.places = places
 	}
 	m.loadDir(startPath, "")
 	return m
@@ -157,31 +174,16 @@ func (m *Model) moveSelection(delta int) {
 
 // clampScroll keeps the selection in range and the viewport around it.
 func (m *Model) clampScroll() {
-	n := len(m.Entries)
-	if m.SelectedIdx >= n {
-		m.SelectedIdx = n - 1
-	}
-	if m.SelectedIdx < 0 {
-		m.SelectedIdx = 0
-	}
+	m.SelectedIdx, m.ScrollOffset = clampView(m.SelectedIdx, m.ScrollOffset, len(m.Entries), m.listHeight())
+}
 
-	h := m.listHeight()
-	if m.SelectedIdx < m.ScrollOffset {
-		m.ScrollOffset = m.SelectedIdx
-	}
-	if m.SelectedIdx >= m.ScrollOffset+h {
-		m.ScrollOffset = m.SelectedIdx - h + 1
-	}
-	maxOffset := n - h
-	if maxOffset < 0 {
-		maxOffset = 0
-	}
-	if m.ScrollOffset > maxOffset {
-		m.ScrollOffset = maxOffset
-	}
-	if m.ScrollOffset < 0 {
-		m.ScrollOffset = 0
-	}
+// clampView keeps sel within n items, and offset so that sel is among the
+// rows on screen without leaving blank rows at the end of a long list.
+func clampView(sel, offset, n, rows int) (int, int) {
+	sel = max(0, min(sel, n-1))
+	offset = max(sel-rows+1, min(offset, sel))
+	offset = max(0, min(offset, n-rows))
+	return sel, offset
 }
 
 func (m *Model) setInfo(msg string) {

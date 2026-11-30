@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/shell"
+	"github.com/njaal0/CLIFileDirectory/internal/state"
 	"github.com/njaal0/CLIFileDirectory/internal/ui"
 )
 
@@ -15,6 +17,7 @@ const usage = `filenav — browse your filesystem and cd into the folder you end
 
 Usage:
   navcd [dir]               Browse (starting in dir), cd on quit  ← use this
+  navcd <name>              Go straight to a bookmark or recent folder by name
   filenav install [shell]   Add the navcd command to your shell (zsh, bash, fish)
   filenav uninstall [shell] Remove the navcd command from your shell
   filenav init <shell>      Print the navcd function instead of installing it
@@ -47,22 +50,29 @@ func runBrowser(args []string) int {
 		fmt.Fprintln(os.Stderr, "filenav: cannot get working directory:", err)
 		return 1
 	}
-	if len(args) > 0 {
-		p, err := filepath.Abs(expandHome(args[0]))
-		if err == nil {
-			if info, statErr := os.Stat(p); statErr == nil && info.IsDir() {
-				startPath = p
-			} else {
-				fmt.Fprintf(os.Stderr, "filenav: %s is not a directory\n", args[0])
-				return 1
-			}
+	store := state.DefaultStore()
+
+	// Joining the words lets folder names with spaces work without quotes.
+	if target := strings.Join(args, " "); target != "" {
+		p, err := filepath.Abs(expandHome(target))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "filenav:", err)
+			return 1
+		}
+		if isDir(p) {
+			startPath = p
+		} else if looksLikePath(target) {
+			fmt.Fprintf(os.Stderr, "filenav: %s is not a directory\n", target)
+			return 1
+		} else {
+			return jump(store, target, startPath)
 		}
 	}
 
 	// The UI draws on stderr so stdout carries only the final path, which the
 	// navcd shell function captures.
 	program := tea.NewProgram(
-		ui.NewModel(startPath),
+		ui.NewModel(startPath, store),
 		tea.WithInput(os.Stdin),
 		tea.WithOutput(os.Stderr),
 		tea.WithAltScreen(),
@@ -75,9 +85,51 @@ func runBrowser(args []string) int {
 	}
 
 	if m, ok := finalModel.(*ui.Model); ok && m.ShouldPrintPath {
-		fmt.Println(m.CurrentPath)
+		finish(store, m.CurrentPath)
 	}
 	return 0
+}
+
+// jump goes to the saved folder that best matches query, without opening the
+// browser. The current folder only counts if nothing else matches.
+func jump(store *state.Store, query, cwd string) int {
+	places, err := store.Load()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "filenav:", err)
+		return 1
+	}
+	best := ""
+	for _, path := range places.Match(query, time.Now()) {
+		if (best == "" || best == cwd) && isDir(path) {
+			best = path
+		}
+	}
+	if best == "" {
+		fmt.Fprintf(os.Stderr, "filenav: no folder here, bookmark or recent folder matches %q\n", query)
+		return 1
+	}
+	fmt.Fprintln(os.Stderr, "→", tildify(best))
+	finish(store, best)
+	return 0
+}
+
+// finish prints the path for the shell function to cd into, and remembers it.
+// Failing to remember it mustn't stop the cd.
+func finish(store *state.Store, path string) {
+	fmt.Println(path)
+	if err := store.RecordVisit(path, time.Now()); err != nil {
+		fmt.Fprintln(os.Stderr, "filenav:", err)
+	}
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// looksLikePath tells a mistyped path from the name of a saved folder.
+func looksLikePath(s string) bool {
+	return strings.ContainsRune(s, filepath.Separator) || strings.HasPrefix(s, "~") || s == "." || s == ".."
 }
 
 func shellArg(args []string) string {

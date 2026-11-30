@@ -27,9 +27,13 @@ func (m *Model) handle(msg tea.Msg) tea.Cmd {
 	case previewSlowMsg:
 		m.previewSlow(msg)
 
+	case findTickMsg:
+		return m.findProgress(msg)
+
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.clampScroll()
+		m.clampPicker()
 
 	case tea.KeyMsg:
 		if msg.Type == tea.KeyCtrlC {
@@ -46,7 +50,9 @@ func (m *Model) handle(msg tea.Msg) tea.Cmd {
 		case modeConfirmDelete:
 			m.updateConfirmDelete(msg)
 		case modeHelp:
-			m.mode = modeNormal
+			m.updateHelp(msg)
+		case modeJump, modeFind:
+			m.updatePicker(msg)
 		default:
 			return m.updateNormal(msg)
 		}
@@ -65,6 +71,19 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 
 	case "?":
 		m.mode = modeHelp
+		m.helpOffset = 0
+
+	case "-", "alt+left":
+		m.goBack()
+	case "+", "=", "alt+right": // "=" is an unshifted "+" on US keyboards
+		m.goForward()
+
+	case "tab":
+		m.startJump()
+	case "F":
+		return m.startFind()
+	case "b":
+		m.toggleBookmark()
 
 	case "up", "k":
 		m.moveSelection(-1)
@@ -85,7 +104,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 			break
 		}
 		if e.IsDir {
-			m.loadDir(filepath.Join(m.CurrentPath, e.Name), "")
+			m.navigate(filepath.Join(m.CurrentPath, e.Name), "")
 		} else if msg.String() == "enter" {
 			m.openExternal(m.selectedPath())
 		}
@@ -95,7 +114,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 
 	case "~":
 		if home, err := os.UserHomeDir(); err == nil {
-			m.loadDir(home, "")
+			m.navigate(home, "")
 		}
 
 	case "esc":
@@ -164,7 +183,19 @@ func (m *Model) goUp() {
 	if parent == m.CurrentPath {
 		return
 	}
-	m.loadDir(parent, filepath.Base(m.CurrentPath))
+	m.navigate(parent, filepath.Base(m.CurrentPath))
+}
+
+// updateHelp scrolls the help. Any other key closes it.
+func (m *Model) updateHelp(msg tea.KeyMsg) {
+	switch msg.String() {
+	case "up", "k":
+		m.helpOffset = max(0, m.helpOffset-1)
+	case "down", "j":
+		m.helpOffset = min(m.helpOffset+1, m.maxHelpOffset())
+	default:
+		m.mode = modeNormal
+	}
 }
 
 func (m *Model) updateSearch(msg tea.KeyMsg) {
@@ -185,7 +216,7 @@ func (m *Model) updateSearch(msg tea.KeyMsg) {
 	case tea.KeyRight:
 		if e, ok := m.selected(); ok && e.IsDir {
 			m.mode = modeNormal
-			m.loadDir(filepath.Join(m.CurrentPath, e.Name), "")
+			m.navigate(filepath.Join(m.CurrentPath, e.Name), "")
 			return
 		}
 		m.input.handle(msg)

@@ -28,7 +28,7 @@ func (m *Model) View() string {
 	rows := m.listHeight()
 
 	listW, previewW := width, 0
-	if m.previewFits() && m.mode != modeHelp {
+	if m.previewFits() && m.mode != modeHelp && !m.picking() {
 		listW = width * 55 / 100
 		previewW = width - listW - 1
 	}
@@ -39,6 +39,10 @@ func (m *Model) View() string {
 
 	if m.mode == modeHelp {
 		for _, line := range m.helpLines(width, rows) {
+			b.WriteString(line + "\n")
+		}
+	} else if m.picking() {
+		for _, line := range m.pickerLines(width, rows) {
 			b.WriteString(line + "\n")
 		}
 	} else {
@@ -99,9 +103,13 @@ func (m *Model) viewHeader(width int) string {
 	if current == "" { // filesystem root
 		parent, current = "", path
 	}
-	avail := width - ansi.StringWidth(right) - 5 // " 📁 " plus a gap
+	star := ""
+	if m.places.IsBookmarked(m.CurrentPath) {
+		star = " ★"
+	}
+	avail := width - ansi.StringWidth(right+star) - 5 // " 📁 " plus a gap
 	if avail < 10 {
-		right, avail = "", width-4
+		right, avail = "", width-ansi.StringWidth(star)-4
 	}
 	if w := ansi.StringWidth(parent + current); w > avail {
 		cut := w - avail + 1
@@ -112,7 +120,7 @@ func (m *Model) viewHeader(width int) string {
 			parent = "…" + ansi.TruncateLeft(parent, cut, "")
 		}
 	}
-	left := " 📁 " + footerStyle.Render(parent) + headerStyle.Render(current)
+	left := " 📁 " + footerStyle.Render(parent) + headerStyle.Render(current+star)
 
 	return left + spaces(width-ansi.StringWidth(left)-ansi.StringWidth(right)) + right
 }
@@ -326,7 +334,9 @@ func (m *Model) previewLines(width, rows int) []string {
 
 func (m *Model) viewStatus(width int) string {
 	left := ""
-	if e, ok := m.selected(); ok {
+	if m.picking() {
+		left = m.pickerStatus()
+	} else if e, ok := m.selected(); ok {
 		left = infoStyle.Render(fmt.Sprintf(" %d/%d", m.SelectedIdx+1, len(m.Entries)))
 		meta := "  " + e.Mode.String()
 		if !e.IsDir {
@@ -379,11 +389,19 @@ func (m *Model) viewFooter(width int) string {
 		return errorStyle.Render(" Move “"+ansi.Truncate(e.Name, width/2, "…")+"” to Trash?") +
 			footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · any other key cancels")
 	case modeHelp:
+		if m.maxHelpOffset() > 0 {
+			return footerStyle.Render(" ↑↓ scroll · any other key closes help")
+		}
 		return footerStyle.Render(" press any key to close help")
+	case modeJump:
+		return prompt("Jump to:", "↵ open · ctrl+x remove from list · esc cancel")
+	case modeFind:
+		return prompt("Find:", "↵ open · esc cancel")
 	}
 
 	hints := [][2]string{
 		{"↑↓", "move"}, {"→", "open"}, {"←", "up"}, {"/", "search"},
+		{"tab", "jump"}, {"F", "find"}, {"b", "bookmark"}, {"-", "back"},
 		{"n", "folder"}, {"f", "file"}, {"r", "rename"}, {"d", "delete"},
 		{".", "hidden"}, {"s", "sort"},
 	}
@@ -416,7 +434,8 @@ func (m *Model) viewFooter(width int) string {
 
 // ── help ────────────────────────────────────────────────────────────────
 
-func (m *Model) helpLines(width, rows int) []string {
+// helpContent lays out the help, in two columns if that's needed and fits.
+func helpContent(width, rows int) []string {
 	sections := []struct {
 		title string
 		keys  [][2]string
@@ -428,9 +447,13 @@ func (m *Model) helpLines(width, rows int) []string {
 			{"g  G", "jump to top / bottom"},
 			{"PgUp PgDn", "page up / down"},
 			{"~", "go to home folder"},
+			{"-  +", "go back / forward"},
+			{"tab", "jump to bookmark or recent"},
+			{"b", "bookmark this folder (on/off)"},
 		}},
 		{"Find & view", [][2]string{
 			{"/", "filter by name (↵ keep, esc clear)"},
+			{"F", "find in subfolders"},
 			{".", "show / hide hidden files"},
 			{"s", "cycle sort: name, modified, size"},
 			{"o  ↵ on file", "open with default app"},
@@ -480,10 +503,20 @@ func (m *Model) helpLines(width, rows int) []string {
 		lines = merged
 	}
 
+	return lines
+}
+
+func (m *Model) maxHelpOffset() int {
+	return max(0, len(helpContent(m.width, m.listHeight()))-m.listHeight())
+}
+
+func (m *Model) helpLines(width, rows int) []string {
+	lines := helpContent(width, rows)
+	offset := min(m.helpOffset, m.maxHelpOffset())
 	out := make([]string, rows)
 	for i := range out {
-		if i < len(lines) {
-			out[i] = ansi.Truncate(lines[i], width, "")
+		if offset+i < len(lines) {
+			out[i] = ansi.Truncate(lines[offset+i], width, "")
 		}
 	}
 	return out
