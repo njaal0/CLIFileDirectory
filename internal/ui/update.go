@@ -30,6 +30,9 @@ func (m *Model) handle(msg tea.Msg) tea.Cmd {
 	case findTickMsg:
 		return m.findProgress(msg)
 
+	case transferTickMsg:
+		return m.transferProgress()
+
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.clampScroll()
@@ -39,6 +42,13 @@ func (m *Model) handle(msg tea.Msg) tea.Cmd {
 		if msg.Type == tea.KeyCtrlC {
 			// Quit without changing directory.
 			m.ShouldPrintPath = false
+			if m.job != nil && !m.quitAfterJob {
+				// Clean up the incomplete copy first. Pressing ctrl+c again
+				// quits right away, in case the disk has stopped responding.
+				m.quitAfterJob = true
+				m.cancelTransfer()
+				return nil
+			}
 			return tea.Quit
 		}
 
@@ -63,6 +73,17 @@ func (m *Model) handle(msg tea.Msg) tea.Cmd {
 func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 	m.clearMessage()
 	page := m.listHeight()
+
+	if m.job != nil {
+		switch msg.String() {
+		case "esc":
+			m.cancelTransfer()
+			return nil
+		case "q", "v", "r", "d", "delete":
+			m.setInfo("wait for this to finish, or press esc to stop · " + m.job.progress())
+			return nil
+		}
+	}
 
 	switch msg.String() {
 	case "q":
@@ -91,7 +112,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 		m.moveSelection(1)
 	case "pgup", "ctrl+b":
 		m.moveSelection(-page)
-	case "pgdown", "ctrl+f", " ":
+	case "pgdown", "ctrl+f":
 		m.moveSelection(page)
 	case "home", "g":
 		m.moveSelection(-len(m.Entries))
@@ -117,10 +138,26 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 			m.navigate(home, "")
 		}
 
+	case " ":
+		m.toggleMark()
+	case "a":
+		m.toggleMarkAll()
+	case "c":
+		m.pickUp(false)
+	case "x":
+		m.pickUp(true)
+	case "v":
+		return m.paste()
+
 	case "esc":
-		if m.filter != "" {
+		switch {
+		case len(m.marks) > 0:
+			m.marks = nil
+		case m.filter != "":
 			m.filter = ""
 			m.reload("")
+		default:
+			m.clipboard = clipboard{}
 		}
 
 	case "/":
@@ -159,7 +196,8 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 		}
 
 	case "d", "delete":
-		if _, ok := m.selected(); ok {
+		// Decide now what will be deleted, so it's exactly what's asked about.
+		if m.deleting = m.targets(); len(m.deleting) > 0 {
 			m.mode = modeConfirmDelete
 		}
 
@@ -261,6 +299,9 @@ func (m *Model) submitInput() {
 		e, _ := m.selected()
 		err = fs.RenameEntry(filepath.Join(m.CurrentPath, e.Name), target)
 		done = fmt.Sprintf("renamed %s → %s", e.Name, name)
+		if err == nil && m.marks[e.Name] {
+			m.mark(name) // keep it selected; the old name is dropped on reload
+		}
 	}
 	if err != nil {
 		m.setError(err)
@@ -268,14 +309,7 @@ func (m *Model) submitInput() {
 	}
 
 	m.mode = modeNormal
-	// Make sure the result is visible even if it's hidden or filtered out.
-	if strings.HasPrefix(name, ".") {
-		m.showHidden = true
-	}
-	if m.filter != "" && !strings.Contains(strings.ToLower(name), strings.ToLower(m.filter)) {
-		m.filter = ""
-	}
-	m.reload(name)
+	m.reveal(name)
 	m.setInfo(done)
 }
 
@@ -285,19 +319,7 @@ func (m *Model) updateConfirmDelete(msg tea.KeyMsg) {
 		m.setInfo("delete cancelled")
 		return
 	}
-	e, ok := m.selected()
-	if !ok {
-		return
-	}
-	if err := fs.MoveToTrash(filepath.Join(m.CurrentPath, e.Name)); err != nil {
-		m.setError(err)
-		return
-	}
-	idx := m.SelectedIdx
-	m.reload("")
-	m.SelectedIdx = idx
-	m.clampScroll()
-	m.setInfo("moved " + e.Name + " to Trash")
+	m.trash()
 }
 
 // openExternal opens a file or folder with the system's default application.

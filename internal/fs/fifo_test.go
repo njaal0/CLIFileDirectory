@@ -36,3 +36,15 @@ func TestReadPreviewDoesNotBlockOnPipes(t *testing.T) {
 		}
 	}
 }
+
+func TestCopyRefusesPipes(t *testing.T) {
+	src, dst := dirs(t)
+	tree(t, src, "d/file")
+	if err := syscall.Mkfifo(filepath.Join(src, "d", "pipe"), 0644); err != nil {
+		t.Skip("named pipes not supported:", err)
+	}
+	s := runTransfer(t, []string{filepath.Join(src, "d")}, dst, false)
+	if s.Results[0].Err == nil || len(names(t, dst)) != 0 {
+		t.Errorf("err %v, destination holds %v", s.Results[0].Err, names(t, dst))
+	}
+}

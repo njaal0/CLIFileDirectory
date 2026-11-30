@@ -1,0 +1,327 @@
+package ui
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/njaal0/CLIFileDirectory/internal/fs"
+)
+
+const transferInterval = 50 * time.Millisecond // how often progress is shown
+
+// ── selecting ───────────────────────────────────────────────────────────
+
+// toggleMark selects or unselects the current item and moves to the next.
+func (m *Model) toggleMark() {
+	e, ok := m.selected()
+	if !ok {
+		return
+	}
+	if m.marks[e.Name] {
+		delete(m.marks, e.Name)
+	} else {
+		m.mark(e.Name)
+	}
+	m.moveSelection(1)
+}
+
+// toggleMarkAll selects everything in the list, or unselects it if everything
+// already is.
+func (m *Model) toggleMarkAll() {
+	all := true
+	for _, e := range m.Entries {
+		all = all && m.marks[e.Name]
+	}
+	for _, e := range m.Entries {
+		if all {
+			delete(m.marks, e.Name)
+		} else {
+			m.mark(e.Name)
+		}
+	}
+}
+
+func (m *Model) mark(name string) {
+	if m.marks == nil {
+		m.marks = map[string]bool{}
+	}
+	m.marks[name] = true
+}
+
+// pruneMarks unselects items that no longer exist.
+func (m *Model) pruneMarks() {
+	if len(m.marks) == 0 {
+		return
+	}
+	kept := map[string]bool{}
+	for _, e := range m.all {
+		if m.marks[e.Name] {
+			kept[e.Name] = true
+		}
+	}
+	m.marks = kept
+}
+
+// targets returns the names of the items an action applies to: the selected
+// ones, or the current one if none are selected. Selected items count even if
+// a filter hides them.
+func (m *Model) targets() []string {
+	var out []string
+	for _, e := range m.all {
+		if m.marks[e.Name] {
+			out = append(out, e.Name)
+		}
+	}
+	if e, ok := m.selected(); ok && len(out) == 0 {
+		out = append(out, e.Name)
+	}
+	return out
+}
+
+// describe names a single item and counts several.
+func describe(names []string) string {
+	if len(names) == 1 {
+		return names[0]
+	}
+	return plural(len(names), "item")
+}
+
+// ── copying and moving ──────────────────────────────────────────────────
+
+// clipboard holds what "v" will paste.
+type clipboard struct {
+	paths []string
+	move  bool
+}
+
+// transferJob is the copy or move in progress.
+type transferJob struct {
+	transfer *fs.Transfer
+	status   fs.TransferStatus
+	srcs     []string
+	move     bool
+	start    location // where "v" was pressed
+}
+
+type transferTickMsg struct{}
+
+func (j *transferJob) progress() string {
+	verb := "copying"
+	if j.move {
+		verb = "moving"
+	}
+	s := fmt.Sprintf("%s %d/%d · %s", verb,
+		min(len(j.status.Results)+1, len(j.srcs)), len(j.srcs), j.status.Current)
+	if j.status.Bytes > 0 {
+		s += " · " + humanSize(j.status.Bytes)
+	}
+	return s
+}
+
+// pickUp puts the targets on the clipboard.
+func (m *Model) pickUp(move bool) {
+	names := m.targets()
+	if len(names) == 0 {
+		return
+	}
+	m.clipboard = clipboard{move: move}
+	for _, name := range names {
+		m.clipboard.paths = append(m.clipboard.paths, filepath.Join(m.CurrentPath, name))
+	}
+	m.marks = nil
+	verb := "copy"
+	if move {
+		verb = "move"
+	}
+	m.setInfo(fmt.Sprintf("ready to %s %s · v pastes", verb, describe(names)))
+}
+
+func (m *Model) paste() tea.Cmd {
+	if len(m.clipboard.paths) == 0 {
+		m.setInfo("nothing to paste · c copies, x moves")
+		return nil
+	}
+	m.job = &transferJob{
+		transfer: fs.StartTransfer(m.clipboard.paths, m.CurrentPath, m.clipboard.move),
+		srcs:     m.clipboard.paths,
+		move:     m.clipboard.move,
+		start:    m.location(),
+	}
+	return transferTick()
+}
+
+func transferTick() tea.Cmd {
+	return tea.Tick(transferInterval, func(time.Time) tea.Msg { return transferTickMsg{} })
+}
+
+func (m *Model) cancelTransfer() {
+	m.job.transfer.Cancel()
+	m.setInfo("stopping…")
+}
+
+func (m *Model) transferProgress() tea.Cmd {
+	if m.job == nil {
+		return nil
+	}
+	m.job.status = m.job.transfer.Status()
+	if !m.job.status.Done {
+		return transferTick()
+	}
+	job := m.job
+	m.job = nil
+	m.finishTransfer(job)
+	if m.quitAfterJob {
+		return tea.Quit
+	}
+	return nil
+}
+
+func (m *Model) finishTransfer(job *transferJob) {
+	var arrived []string
+	var failed []failure
+	renamed := 0
+	landed := map[string]bool{} // by source
+	for _, r := range job.status.Results {
+		if r.Dst != "" {
+			landed[r.Src] = true
+			arrived = append(arrived, filepath.Base(r.Dst))
+			if filepath.Base(r.Dst) != filepath.Base(r.Src) {
+				renamed++
+			}
+		}
+		if r.Err != nil {
+			failed = append(failed, failure{filepath.Base(r.Src), r.Err})
+		}
+	}
+
+	// After a move, only what hasn't moved can be pasted again. A copy can be
+	// pasted any number of times.
+	if job.move {
+		var left []string
+		for _, src := range job.srcs {
+			if !landed[src] {
+				left = append(left, src)
+			}
+		}
+		m.clipboard = clipboard{paths: left, move: len(left) > 0}
+	}
+
+	// Show the new item, unless the user has moved on in the meantime.
+	if m.mode == modeNormal && m.location() == job.start && len(arrived) > 0 {
+		m.reveal(arrived[0])
+	} else {
+		m.reload("")
+	}
+
+	verb := "copied"
+	if job.move {
+		verb = "moved"
+	}
+	msg := verb + " " + describe(arrived)
+	if len(arrived) == 0 {
+		msg = "nothing " + verb
+	}
+	if renamed > 0 {
+		msg += fmt.Sprintf(" · %d renamed, name was taken", renamed)
+	}
+	if job.status.Cancelled {
+		msg = "stopped · " + msg
+	}
+	m.report(msg, failed)
+}
+
+type failure struct {
+	name string
+	err  error
+}
+
+// report shows the outcome of an action on several items. Failures go first,
+// as a long message is cut off at the end.
+func (m *Model) report(msg string, failed []failure) {
+	if len(failed) == 0 {
+		m.setInfo(msg)
+		return
+	}
+	m.setError(fmt.Errorf("%d failed (%s: %s) · %s", len(failed), failed[0].name, shortError(failed[0].err), msg))
+}
+
+// shortError leaves out the folders in an error's path, which would otherwise
+// push the actual reason off the screen.
+func shortError(err error) string {
+	s := err.Error()
+	var pathErr *os.PathError
+	var linkErr *os.LinkError
+	switch {
+	case errors.As(err, &pathErr):
+		s = strings.ReplaceAll(s, pathErr.Path, filepath.Base(pathErr.Path))
+	case errors.As(err, &linkErr):
+		s = strings.ReplaceAll(s, linkErr.Old, filepath.Base(linkErr.Old))
+		s = strings.ReplaceAll(s, linkErr.New, filepath.Base(linkErr.New))
+	}
+	return s
+}
+
+// reveal reloads the folder and selects name, making sure it isn't hidden or
+// filtered out.
+func (m *Model) reveal(name string) {
+	if strings.HasPrefix(name, ".") {
+		m.showHidden = true
+	}
+	if !strings.Contains(strings.ToLower(name), strings.ToLower(m.filter)) {
+		m.filter = ""
+	}
+	m.reload(name)
+}
+
+// ── trash ───────────────────────────────────────────────────────────────
+
+// deletePrompt asks about m.deleting, and mentions items that aren't visible.
+func (m *Model) deletePrompt(maxName int) string {
+	what := plural(len(m.deleting), "item")
+	if len(m.deleting) == 1 {
+		what = "“" + ansi.Truncate(m.deleting[0], maxName, "…") + "”"
+	}
+	visible := map[string]bool{}
+	for _, e := range m.Entries {
+		visible[e.Name] = true
+	}
+	hidden := 0
+	for _, name := range m.deleting {
+		if !visible[name] {
+			hidden++
+		}
+	}
+	if hidden > 0 {
+		what += fmt.Sprintf(" (%d not shown)", hidden)
+	}
+	return "Move " + what + " to Trash?"
+}
+
+// trash moves m.deleting to the Trash.
+func (m *Model) trash() {
+	var done []string
+	var failed []failure
+	for _, name := range m.deleting {
+		if err := fs.MoveToTrash(filepath.Join(m.CurrentPath, name)); err != nil {
+			failed = append(failed, failure{name, err})
+		} else {
+			done = append(done, name)
+		}
+	}
+	idx := m.SelectedIdx
+	m.reload("")
+	m.SelectedIdx = idx
+	m.clampScroll()
+
+	msg := "moved " + describe(done) + " to Trash"
+	if len(done) == 0 {
+		msg = "nothing moved to Trash"
+	}
+	m.report(msg, failed)
+}

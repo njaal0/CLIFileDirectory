@@ -77,11 +77,23 @@ Trykk `?` i programmet for full oversikt.
 | `s` | Bytt sortering: navn, endret, størrelse |
 | `n` / `f` | Ny mappe / ny fil |
 | `r` | Gi nytt navn |
+| `Mellomrom` / `a` | Marker én / alle |
+| `c` / `x` | Kopier / klipp ut det som er markert (eller der markøren står) |
+| `v` | Lim inn i mappen du står i |
 | `d` | Flytt til papirkurven (spør først) |
+| `Esc` | Stopp kopiering, ellers fjern markering, filter eller utklipp |
 | `o` / `Enter` på fil | Åpne med standardprogram |
 | `y` | Kopier stien til utklippstavlen |
 | `q` | Avslutt og `cd` inn i mappen |
 | `Ctrl+C` | Avslutt uten å bytte mappe |
+
+### Kopiere og flytte
+
+Marker det du vil ha med, trykk `c` eller `x`, gå til en annen mappe og trykk `v`. Uten markering gjelder det filen eller mappen markøren står på.
+
+- **Ingenting overskrives.** Er navnet opptatt, får den nye filen et nummer, f.eks. `notat 2.txt`.
+- **Kopieringen skjer i bakgrunnen.** Du kan bla videre imens. `Esc` stopper og fjerner det som er halvferdig, mens det som allerede er ferdig, blir værende.
+- **Flytting mellom disker:** Originalen slettes først når alt i filen eller mappen er kopiert, og bare hvis den ikke er endret underveis.
 
 ---
 

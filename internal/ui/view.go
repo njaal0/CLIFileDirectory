@@ -161,7 +161,7 @@ func (m *Model) listLines(width, rows int) []string {
 		metaW += 2 + dateColWidth
 	}
 	// Reserve a column for the scrollbar.
-	nameW := width - 2 - metaW - 2
+	nameW := width - 3 - metaW - 2 // after the cursor, selection dot and a space
 	thumbStart, thumbEnd := scrollThumb(len(m.Entries), rows, m.ScrollOffset)
 
 	for row := 0; row < rows; row++ {
@@ -201,8 +201,13 @@ func (m *Model) listLines(width, rows int) []string {
 			meta += "  " + fmt.Sprintf("%-*s", dateColWidth, formatTime(e.ModTime))
 		}
 
+		marked := m.marks[e.Name]
 		if i == m.SelectedIdx {
-			lines[row] = selectedStyle.Render("▶ "+name) + selectedMetaStyle.Render(meta+" ") + bar
+			cursor := "▶  "
+			if marked {
+				cursor = "▶● "
+			}
+			lines[row] = selectedStyle.Render(cursor+name) + selectedMetaStyle.Render(meta+" ") + bar
 			continue
 		}
 
@@ -217,7 +222,11 @@ func (m *Model) listLines(width, rows int) []string {
 		case e.IsDir:
 			style = dirStyle
 		}
-		lines[row] = "  " + m.highlight(name, style) + footerStyle.Render(meta+" ") + bar
+		prefix := "   "
+		if marked {
+			prefix = keyStyle.Render(" ● ")
+		}
+		lines[row] = prefix + m.highlight(name, style) + footerStyle.Render(meta+" ") + bar
 	}
 	return lines
 }
@@ -338,6 +347,9 @@ func (m *Model) viewStatus(width int) string {
 		left = m.pickerStatus()
 	} else if e, ok := m.selected(); ok {
 		left = infoStyle.Render(fmt.Sprintf(" %d/%d", m.SelectedIdx+1, len(m.Entries)))
+		if len(m.marks) > 0 {
+			left += keyStyle.Render(fmt.Sprintf("  ● %d selected", len(m.marks)))
+		}
 		meta := "  " + e.Mode.String()
 		if !e.IsDir {
 			meta += "  " + humanSize(e.Size)
@@ -346,10 +358,17 @@ func (m *Model) viewStatus(width int) string {
 		left += footerStyle.Render(meta)
 	} else {
 		left = infoStyle.Render(" 0/0")
+		if len(m.marks) > 0 {
+			left += keyStyle.Render(fmt.Sprintf("  ● %d selected", len(m.marks)))
+		}
 	}
 
+	message := m.message
+	if message == "" && m.job != nil {
+		message = m.job.progress()
+	}
 	right := ""
-	if m.message != "" {
+	if message != "" {
 		style := infoStyle
 		if m.messageErr {
 			style = errorStyle
@@ -359,7 +378,7 @@ func (m *Model) viewStatus(width int) string {
 			left = ""
 			msgW = width - 2
 		}
-		right = style.Render(ansi.Truncate(m.message, msgW, "…")) + " "
+		right = style.Render(ansi.Truncate(message, msgW, "…")) + " "
 	}
 	gap := width - ansi.StringWidth(left) - ansi.StringWidth(right)
 	if gap < 0 {
@@ -385,8 +404,7 @@ func (m *Model) viewFooter(width int) string {
 	case modeRename:
 		return prompt("Rename to:", "↵ rename · esc cancel")
 	case modeConfirmDelete:
-		e, _ := m.selected()
-		return errorStyle.Render(" Move “"+ansi.Truncate(e.Name, width/2, "…")+"” to Trash?") +
+		return errorStyle.Render(" "+m.deletePrompt(width/2)) +
 			footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · any other key cancels")
 	case modeHelp:
 		if m.maxHelpOffset() > 0 {
@@ -399,15 +417,17 @@ func (m *Model) viewFooter(width int) string {
 		return prompt("Find:", "↵ open · esc cancel")
 	}
 
-	hints := [][2]string{
+	hints := append(m.contextHints(), [][2]string{
 		{"↑↓", "move"}, {"→", "open"}, {"←", "up"}, {"/", "search"},
-		{"tab", "jump"}, {"F", "find"}, {"b", "bookmark"}, {"-", "back"},
-		{"n", "folder"}, {"f", "file"}, {"r", "rename"}, {"d", "delete"},
-		{".", "hidden"}, {"s", "sort"},
+		{"tab", "jump"}, {"F", "find"}, {"space", "select"},
+	}...)
+	if len(m.marks) == 0 {
+		hints = append(hints, [][2]string{{"c", "copy"}, {"x", "cut"}, {"d", "delete"}}...)
 	}
-	if m.filter != "" {
-		hints = append([][2]string{{"esc", "clear filter"}}, hints...)
-	}
+	hints = append(hints, [][2]string{
+		{"b", "bookmark"}, {"-", "back"}, {"n", "folder"}, {"f", "file"},
+		{"r", "rename"}, {".", "hidden"}, {"s", "sort"},
+	}...)
 	tail := []([2]string){{"?", "help"}, {"q", "cd & quit"}}
 
 	render := func(h [2]string) string {
@@ -430,6 +450,41 @@ func (m *Model) viewFooter(width int) string {
 		parts = append(parts, render(h))
 	}
 	return " " + strings.Join(parts, "   ")
+}
+
+// contextHints are the keys that matter most right now. The one for esc
+// follows the same order as esc itself.
+func (m *Model) contextHints() [][2]string {
+	var hints [][2]string
+	n := len(m.marks)
+	if n > 0 {
+		hints = append(hints, [][2]string{
+			{"c", fmt.Sprintf("copy %d", n)}, {"x", fmt.Sprintf("cut %d", n)}, {"d", fmt.Sprintf("delete %d", n)},
+		}...)
+	}
+	pasting := len(m.clipboard.paths)
+	if pasting > 0 && m.job == nil {
+		verb := "copy"
+		if m.clipboard.move {
+			verb = "move"
+		}
+		hints = append(hints, [2]string{"v", fmt.Sprintf("%s %d here", verb, pasting)})
+	}
+	esc := ""
+	switch {
+	case m.job != nil:
+		esc = "stop"
+	case n > 0:
+		esc = "unselect"
+	case m.filter != "":
+		esc = "clear filter"
+	case pasting > 0:
+		esc = "cancel paste"
+	}
+	if esc != "" {
+		hints = append(hints, [2]string{"esc", esc})
+	}
+	return hints
 }
 
 // ── help ────────────────────────────────────────────────────────────────
@@ -463,7 +518,11 @@ func helpContent(width, rows int) []string {
 			{"n", "new folder"},
 			{"f", "new file"},
 			{"r", "rename"},
+			{"space  a", "select one / all"},
+			{"c  x", "copy / cut, then go to a folder"},
+			{"v", "paste here (never overwrites)"},
 			{"d", "move to Trash (asks first)"},
+			{"esc", "stop copying, unselect or clear"},
 		}},
 		{"Quit", [][2]string{
 			{"q", "quit and cd into this folder"},

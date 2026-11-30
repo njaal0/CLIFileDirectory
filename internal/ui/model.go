@@ -57,6 +57,12 @@ type Model struct {
 	picker picker
 
 	helpOffset int
+
+	marks        map[string]bool // selected items in CurrentPath, by name
+	deleting     []string        // what the delete prompt is asking about
+	clipboard    clipboard
+	job          *transferJob // nil unless something is being copied or moved
+	quitAfterJob bool
 }
 
 func NewModel(startPath string, store *state.Store) *Model {
@@ -98,9 +104,11 @@ func (m *Model) loadDir(path, selectName string) bool {
 	}
 	if path != m.CurrentPath {
 		m.filter = ""
+		m.marks = nil
 	}
 	m.CurrentPath = path
 	m.all = entries
+	m.pruneMarks()
 	m.refreshVisible(selectName)
 	return true
 }
