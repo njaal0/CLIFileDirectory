@@ -31,6 +31,9 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Release the tag that was pushed. If a commit has several tags,
+          # GoReleaser would otherwise pick v1.0.0-rc1 over v1.0.0.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
 
   homebrew:
     needs: release

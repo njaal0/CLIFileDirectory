@@ -18,10 +18,14 @@ Bruk f.eks. `v1.0.0-rc1` for en prøveversjon. Da oppdateres ikke Homebrew, og `
 
 1. Lag et offentlig repo som heter `homebrew-tap`, og huk av for å legge til en README. Repoet kan ikke være tomt.
 2. Lag et [fine-grained token](https://github.com/settings/personal-access-tokens/new) som **bare** har tilgang til `homebrew-tap`, med **Contents: Read and write**.
-3. Gå til *Settings → Secrets and variables → Actions* i dette repoet, og lagre tokenet som `HOMEBREW_TAP_TOKEN`. Når det utløper, må det byttes ut.
-4. Lag en ny versjon som beskrevet over, og test den:
+3. Lagre tokenet i **`CLIFileDirectory`**, ikke i `homebrew-tap`. Det er herfra oppdateringen av Homebrew kjøres:
+   1. Åpne [Actions secrets for `CLIFileDirectory`](https://github.com/njaal0/CLIFileDirectory/settings/secrets/actions), og trykk **New repository secret**.
+   2. Skriv `HOMEBREW_TAP_TOKEN` under **Name**, og lim inn selve tokenet under **Secret**.
+   3. Trykk **Add secret**. Når tokenet utløper, lager du et nytt og oppdaterer hemmeligheten.
+4. Lag en vanlig versjon, f.eks. `v0.1.0`. Prøveversjoner som `v0.1.0-rc1` oppdaterer ikke Homebrew. Vent til jobben `homebrew` er ferdig og `Formula/navcd.rb` ligger i `homebrew-tap`. Test så:
 
    ```shell
+   brew update
    brew install njaal0/tap/navcd
    filenav install
    ```
