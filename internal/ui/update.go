@@ -14,7 +14,19 @@ import (
 )
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	cmd := m.handle(msg)
+	// Any message can change the selection, so check the preview after each.
+	return m, tea.Batch(cmd, m.syncPreview())
+}
+
+func (m *Model) handle(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
+	case previewLoadedMsg:
+		m.previewLoaded(msg)
+
+	case previewSlowMsg:
+		m.previewSlow(msg)
+
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.clampScroll()
@@ -23,7 +35,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Type == tea.KeyCtrlC {
 			// Quit without changing directory.
 			m.ShouldPrintPath = false
-			return m, tea.Quit
+			return tea.Quit
 		}
 
 		switch m.mode {
@@ -39,17 +51,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateNormal(msg)
 		}
 	}
-	return m, nil
+	return nil
 }
 
-func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 	m.clearMessage()
 	page := m.listHeight()
 
 	switch msg.String() {
 	case "q":
 		m.ShouldPrintPath = true
-		return m, tea.Quit
+		return tea.Quit
 
 	case "?":
 		m.mode = modeHelp
@@ -143,7 +155,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.setInfo("copied " + tildify(p))
 		}
 	}
-	return m, nil
+	return nil
 }
 
 // goUp moves to the parent directory, keeping the folder we came from selected.

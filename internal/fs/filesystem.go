@@ -138,11 +138,49 @@ func RenameEntry(oldPath, newPath string) error {
 	if oldPath == newPath {
 		return nil
 	}
-	// Allow case-only renames on case-insensitive filesystems.
-	if exists(newPath) && !strings.EqualFold(oldPath, newPath) {
+	taken, err := nameTaken(oldPath, newPath)
+	if err != nil {
+		return err
+	}
+	if taken {
 		return fmt.Errorf("%q already exists", filepath.Base(newPath))
 	}
 	return os.Rename(oldPath, newPath)
+}
+
+// nameTaken reports whether newPath belongs to an entry other than oldPath.
+//
+// On case-insensitive filesystems "readme" and "README" are one entry, and
+// renaming between them is fine. On case-sensitive ones they can be two, and
+// renaming would destroy one of them.
+func nameTaken(oldPath, newPath string) (bool, error) {
+	newInfo, err := os.Lstat(newPath)
+	if os.IsNotExist(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	oldInfo, err := os.Lstat(oldPath)
+	if err != nil {
+		return false, err
+	}
+	if !os.SameFile(oldInfo, newInfo) {
+		return true, nil
+	}
+
+	// Same file: either another spelling of one name, or a hard link with a
+	// name of its own. Only the directory listing can tell them apart.
+	siblings, err := os.ReadDir(filepath.Dir(newPath))
+	if err != nil {
+		return false, err
+	}
+	oldName, newName := filepath.Base(oldPath), filepath.Base(newPath)
+	for _, s := range siblings {
+		if s.Name() != oldName && strings.EqualFold(s.Name(), newName) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // MoveToTrash moves a file or directory to the user's trash instead of
@@ -175,9 +213,14 @@ func MoveToTrash(path string) error {
 	dest := filepath.Join(trashDir, name)
 	if exists(dest) {
 		ext := filepath.Ext(name)
-		stem := strings.TrimSuffix(name, ext)
-		name = fmt.Sprintf("%s %s%s", stem, time.Now().Format("15.04.05.000"), ext)
+		stem := strings.TrimSuffix(name, ext) + " " + time.Now().Format("15.04.05.000")
+		name = stem + ext
 		dest = filepath.Join(trashDir, name)
+		// The timestamped name can be taken too, so count up until one is free.
+		for i := 2; exists(dest); i++ {
+			name = fmt.Sprintf("%s %d%s", stem, i, ext)
+			dest = filepath.Join(trashDir, name)
+		}
 	}
 
 	if err := os.Rename(path, dest); err != nil {
@@ -192,24 +235,38 @@ func MoveToTrash(path string) error {
 	return nil
 }
 
-// ReadPreview returns up to maxLines lines of a text file. ok is false when
-// the file looks binary or can't be read.
-func ReadPreview(path string, maxLines int) (lines []string, ok bool) {
+// Reasons ReadPreview can't show a file, besides ordinary I/O errors.
+var (
+	ErrNotRegular = errors.New("not a regular file")
+	ErrBinary     = errors.New("binary file")
+)
+
+// ReadPreview returns up to maxLines lines of a text file. Symlinks are
+// followed. Pipes, sockets and devices are rejected with ErrNotRegular before
+// being opened, since merely opening one can block forever.
+func ReadPreview(path string, maxLines int) ([]string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, ErrNotRegular
+	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	defer f.Close()
 
 	buf := make([]byte, 16*1024)
 	n, err := io.ReadFull(f, buf)
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
-		return nil, false
+		return nil, err
 	}
 	buf = buf[:n]
 
 	if bytes.IndexByte(buf, 0) >= 0 {
-		return nil, false
+		return nil, ErrBinary
 	}
 	// The read may have cut a multi-byte rune in half; drop up to 3 trailing
 	// bytes before deciding the content isn't UTF-8 text.
@@ -217,7 +274,7 @@ func ReadPreview(path string, maxLines int) (lines []string, ok bool) {
 		buf = buf[:len(buf)-1]
 	}
 	if !utf8.Valid(buf) {
-		return nil, false
+		return nil, ErrBinary
 	}
 
 	text := strings.ReplaceAll(string(buf), "\r\n", "\n")
@@ -234,5 +291,5 @@ func ReadPreview(path string, maxLines int) (lines []string, ok bool) {
 	if len(all) > maxLines {
 		all = all[:maxLines]
 	}
-	return all, true
+	return all, nil
 }

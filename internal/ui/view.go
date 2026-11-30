@@ -28,7 +28,7 @@ func (m *Model) View() string {
 	rows := m.listHeight()
 
 	listW, previewW := width, 0
-	if width >= minPreviewWidth && m.mode != modeHelp {
+	if m.previewFits() && m.mode != modeHelp {
 		listW = width * 55 / 100
 		previewW = width - listW - 1
 	}
@@ -252,7 +252,7 @@ func (m *Model) previewLines(width, rows int) []string {
 
 	e, ok := m.selected()
 	if ok {
-		p := m.currentPreview()
+		p := m.preview.data
 		title := e.Name
 		if e.IsDir {
 			title += "/"
@@ -260,6 +260,12 @@ func (m *Model) previewLines(width, rows int) []string {
 		add(" " + headerStyle.Render(fit(title, inner)) + " ")
 
 		switch p.kind {
+		case previewNone:
+			if m.preview.slow {
+				add(spaces(width))
+				add(" " + footerStyle.Render(fit("loading…", inner)) + " ")
+			}
+
 		case previewDir:
 			add(" " + footerStyle.Render(fit(plural(len(p.entries), "item"), inner)) + " ")
 			add(spaces(width))
@@ -299,6 +305,10 @@ func (m *Model) previewLines(width, rows int) []string {
 			add(" " + footerStyle.Render(fit(humanSize(e.Size)+" · "+formatTime(e.ModTime), inner)) + " ")
 			add(spaces(width))
 			add(" " + footerStyle.Render(fit("binary file · press o to open", inner)) + " ")
+
+		case previewSpecial:
+			add(spaces(width))
+			add(" " + footerStyle.Render(fit("special file · no preview", inner)) + " ")
 
 		case previewError:
 			add(spaces(width))

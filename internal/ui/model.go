@@ -45,7 +45,7 @@ type Model struct {
 	message    string
 	messageErr bool
 
-	preview previewCache
+	preview previewState
 }
 
 func NewModel(startPath string) *Model {
@@ -59,7 +59,7 @@ func NewModel(startPath string) *Model {
 }
 
 func (m *Model) Init() tea.Cmd {
-	return nil
+	return m.syncPreview()
 }
 
 // listHeight is the number of file rows that fit on screen.

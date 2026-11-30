@@ -152,3 +152,55 @@ func TestViewFitsTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewLoadsInBackgroundAndDropsStaleResults(t *testing.T) {
+	m, _ := newTestModel(t, 2) // sub, file00.txt, file01.txt
+	m.Update(keys("j"))
+	first := m.preview.id
+	if m.preview.data.kind != previewNone {
+		t.Fatal("preview was read during Update instead of in the background")
+	}
+	m.View()
+	if m.preview.data.kind != previewNone {
+		t.Fatal("preview was read while drawing")
+	}
+
+	m.Update(keys("j")) // move on before the first load finishes
+	second := m.preview.id
+
+	m.Update(previewSlowMsg{first})
+	m.Update(previewLoadedMsg{first, preview{kind: previewText, lines: []string{"stale"}}})
+	if m.preview.data.kind != previewNone || m.preview.slow {
+		t.Error("a stale message changed the current preview")
+	}
+
+	m.Update(previewSlowMsg{second})
+	if !strings.Contains(m.View(), "loading…") {
+		t.Error("slow load doesn't show loading…")
+	}
+	m.Update(previewLoadedMsg{second, preview{kind: previewText, lines: []string{"fresh"}}})
+	if v := m.View(); !strings.Contains(v, "fresh") || strings.Contains(v, "loading…") {
+		t.Error("loaded preview not shown")
+	}
+	if m.syncPreview() != nil {
+		t.Error("an already loaded preview was requested again")
+	}
+}
+
+func TestPreviewReloadsWhenSettingsChangeOrPaneAppears(t *testing.T) {
+	m, _ := newTestModel(t, 1)
+	before := m.preview.id
+	m.Update(keys("."))
+	if m.preview.id == before || m.preview.path == "" {
+		t.Error("toggling hidden files didn't reload the preview")
+	}
+
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 20})
+	if m.preview.path != "" {
+		t.Error("preview still active in a narrow terminal")
+	}
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	if m.preview.path == "" {
+		t.Error("preview not loaded after widening the terminal")
+	}
+}
