@@ -4,10 +4,10 @@ install:
 	./install.sh
 
 uninstall:
-	filenav uninstall || "$$(go env GOPATH)/bin/filenav" uninstall
+	"$$(go env GOPATH)/bin/navcd" --uninstall
 
 build:
-	go build -o bin/filenav ./cmd/filenav
+	go build -o bin/navcd ./cmd/navcd
 
 test:
 	go test ./...

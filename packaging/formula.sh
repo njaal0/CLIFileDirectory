@@ -34,22 +34,21 @@ class Navcd < Formula
 
   def install
     ldflags = "-s -w -X main.version=#{version}"
-    system "go", "build", *std_go_args(output: bin/"filenav", ldflags: ldflags), "./cmd/filenav"
+    system "go", "build", *std_go_args(ldflags: ldflags), "./cmd/navcd"
   end
 
   def caveats
     <<~EOS
-      To add the navcd command to your shell, run this once:
-        filenav install
-      Then open a new terminal and run: navcd
+      To get started, run: navcd
+      The first time, it offers to add itself to your shell.
 
       Before uninstalling, remove it from your shell with:
-        filenav uninstall
+        navcd --uninstall
     EOS
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/filenav --version")
+    assert_match version.to_s, shell_output("#{bin}/navcd --version")
   end
 end
 RUBY

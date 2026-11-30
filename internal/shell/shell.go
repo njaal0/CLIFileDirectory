@@ -1,7 +1,7 @@
 // Package shell installs the `navcd` shell function.
 //
 // A program can't change its parent shell's working directory, so `navcd` has
-// to be a shell function that runs filenav and cd's into the path it prints.
+// to be a shell function that runs the program and cd's into the path it prints.
 // This package writes that function into the user's shell config so nobody has
 // to edit it by hand.
 package shell
@@ -16,11 +16,14 @@ import (
 )
 
 const (
-	beginMarker = "# >>> navcd (managed by `filenav install`) >>>"
+	beginMarker = "# >>> navcd >>>"
 	endMarker   = "# <<< navcd <<<"
 )
 
-// Supported lists the shells filenav can install into.
+// beginMarkers includes the one from when the program was called filenav.
+var beginMarkers = []string{beginMarker, "# >>> navcd (managed by `filenav install`) >>>"}
+
+// Supported lists the shells the function can be added to.
 var Supported = []string{"zsh", "bash", "fish"}
 
 // Detect returns the user's shell name based on $SHELL.
@@ -29,7 +32,8 @@ func Detect() string {
 }
 
 // Snippet returns the navcd function for the given shell, calling the
-// filenav binary at binPath.
+// program at binPath. Anything it prints that isn't a folder, such as its
+// version, is passed on.
 func Snippet(shellName, binPath string) (string, error) {
 	q := quote(binPath, shellName == "fish")
 	switch shellName {
@@ -37,16 +41,20 @@ func Snippet(shellName, binPath string) (string, error) {
 		return fmt.Sprintf(`navcd() {
   local dir
   dir="$(command %s "$@")" || return
-  if [ -n "$dir" ] && [ -d "$dir" ]; then
+  if [ -d "$dir" ]; then
     cd -- "$dir"
+  elif [ -n "$dir" ]; then
+    printf '%%s\n' "$dir"
   fi
 }`, q), nil
 	case "fish":
 		return fmt.Sprintf(`function navcd
     set -l dir (command %s $argv)
     or return
-    if test -n "$dir"; and test -d "$dir"
-        cd -- $dir
+    if test -d "$dir"
+        cd -- "$dir"
+    else if test -n "$dir"
+        printf '%%s\n' $dir
     end
 end`, q), nil
 	}
@@ -93,6 +101,35 @@ type Result struct {
 
 var legacyDef = regexp.MustCompile(`^\s*(function\s+)?navcd\s*(\(\s*\))?\s*\{?\s*$`)
 
+func block(snippet string) string {
+	return beginMarker + "\n" + snippet + "\n" + endMarker + "\n"
+}
+
+// Installed reports whether the config already has the function exactly as
+// Install would write it.
+func Installed(shellName, binPath string) (bool, error) {
+	snippet, err := Snippet(shellName, binPath)
+	if err != nil {
+		return false, err
+	}
+	path, err := ConfigFile(shellName)
+	if err != nil {
+		return false, err
+	}
+	content, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return strings.Contains(string(content), block(snippet)), err
+}
+
+// oursInFish reports whether we wrote a fish function file, which only has the
+// function in it. Versions called filenav didn't add markers.
+func oursInFish(content string) bool {
+	return strings.Contains(content, beginMarker) ||
+		strings.HasPrefix(content, "function navcd\n    set -l dir (command ") && strings.Contains(content, "filenav")
+}
+
 // Install writes (or refreshes) the navcd function in the shell's config.
 func Install(shellName, binPath string) (Result, error) {
 	snippet, err := Snippet(shellName, binPath)
@@ -109,19 +146,23 @@ func Install(shellName, binPath string) (Result, error) {
 		return res, err
 	}
 
-	if shellName == "fish" {
-		// fish autoloads functions/<name>.fish, so the file is ours entirely.
-		_, statErr := os.Stat(path)
-		res.Updated = statErr == nil
-		return res, os.WriteFile(path, []byte(snippet+"\n"), 0644)
-	}
-
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return res, err
 	}
 	content := string(existing)
-	block := beginMarker + "\n" + snippet + "\n" + endMarker + "\n"
+
+	if shellName == "fish" {
+		// fish loads functions/navcd.fish by its name, so the function can't
+		// be added next to something else.
+		if strings.TrimSpace(content) != "" {
+			if !oursInFish(content) {
+				return res, fmt.Errorf("%s already exists and wasn't made by navcd, so it was left alone", path)
+			}
+			res.Updated = true
+		}
+		return res, os.WriteFile(path, []byte(block(snippet)), 0644)
+	}
 
 	if stripped, found := removeBlock(content); found {
 		content = stripped
@@ -135,7 +176,7 @@ func Install(shellName, binPath string) (Result, error) {
 	if content != "" {
 		content += "\n"
 	}
-	content += block
+	content += block(snippet)
 
 	return res, os.WriteFile(path, []byte(content), 0644)
 }
@@ -147,19 +188,18 @@ func Uninstall(shellName string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	if shellName == "fish" {
-		err := os.Remove(path)
-		if os.IsNotExist(err) {
-			return path, false, nil
-		}
-		return path, err == nil, err
-	}
-
 	existing, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return path, false, nil
 	} else if err != nil {
 		return path, false, err
+	}
+	if shellName == "fish" {
+		if !oursInFish(string(existing)) {
+			return path, false, nil
+		}
+		err := os.Remove(path)
+		return path, err == nil, err
 	}
 	stripped, found := removeBlock(string(existing))
 	if !found {
@@ -168,29 +208,46 @@ func Uninstall(shellName string) (string, bool, error) {
 	return path, true, os.WriteFile(path, []byte(stripped), 0644)
 }
 
-// removeBlock strips the managed block (and the blank line before it).
+// removeBlock strips all managed blocks (and the blank line before them). A
+// block starts at the last start marker before its end marker. If an end
+// marker has gone missing, what follows may be the user's own, so it's kept.
 func removeBlock(content string) (string, bool) {
-	start := strings.Index(content, beginMarker)
-	if start < 0 {
-		return content, false
+	found := false
+	for from := 0; ; {
+		rel := strings.Index(content[from:], endMarker)
+		if rel < 0 {
+			return content, found
+		}
+		end := from + rel + len(endMarker)
+		start := -1
+		for _, marker := range beginMarkers {
+			if i := strings.LastIndex(content[from:end], marker); i >= 0 {
+				start = max(start, from+i)
+			}
+		}
+		if start < 0 {
+			from = end
+			continue
+		}
+
+		if end < len(content) && content[end] == '\n' {
+			end++
+		}
+		before := strings.TrimRight(content[:start], "\n")
+		after := content[end:]
+		if before != "" {
+			after = strings.TrimLeft(after, "\n")
+		}
+		if before != "" {
+			before += "\n"
+		}
+		if before != "" && after != "" {
+			before += "\n"
+		}
+		content = before + after
+		from = len(before)
+		found = true
 	}
-	rel := strings.Index(content[start:], endMarker)
-	if rel < 0 {
-		return content, false
-	}
-	end := start + rel + len(endMarker)
-	if end < len(content) && content[end] == '\n' {
-		end++
-	}
-	before := strings.TrimRight(content[:start], "\n")
-	after := content[end:]
-	if before != "" {
-		before += "\n"
-	}
-	if before != "" && after != "" {
-		before += "\n"
-	}
-	return before + after, true
 }
 
 func findLegacy(content string) int {

@@ -19,29 +19,35 @@ En liten terminal-filutforsker skrevet i Go. Naviger i filsystemet med piltasten
 
 ## Installasjon
 
+Med [Homebrew](https://brew.sh):
+
+```shell
+brew install njaal0/tap/navcd
+navcd
+```
+
+Første gang spør `navcd` om å legge en liten funksjon i shell-configen din (zsh, bash eller fish). Trykk Enter for ja. Funksjonen trengs fordi et program ikke kan bytte mappe i terminalen det ble startet fra. Når du avslutter med `q` første gang, åpnes et nytt shell i mappen du valgte. Etter det bytter `navcd` mappe direkte.
+
+### Uten Homebrew
+
 ```shell
 curl -fsSL https://raw.githubusercontent.com/njaal0/CLIFileDirectory/main/install.sh | sh
 ```
 
-Skriptet laster ned et ferdig program til `~/.local/bin` og kontrollerer det mot sjekksummen. Finnes det ikke et ferdig program for maskinen din, bygges det fra kildekoden. Det krever Go **1.24+**.
+Skriptet laster ned et ferdig program til `~/.local/bin`, kontrollerer det mot sjekksummen og legger funksjonen i shell-configen din. Åpne en ny terminal etterpå, og kjør `navcd`. Finnes det ikke et ferdig program for maskinen din, bygges det fra kildekoden. Det krever Go **1.24+**.
 
-Du kan også bygge fra en klone av repoet (krever Go):
+Du kan også bygge fra en klone av repoet med `./install.sh` (krever Go).
 
-```shell
-./install.sh        # eller: make install
-```
-
-Åpne en ny terminal, og kjør:
+### Avinstallere
 
 ```shell
-navcd
+navcd --uninstall      # fjerner funksjonen fra shell-configen
+brew uninstall navcd   # hvis du brukte Homebrew
 ```
 
-Installasjonen legger `navcd`-kommandoen inn i shell-configen din (`~/.zshrc`, `~/.bashrc`/`~/.bash_profile`, eller fish), så du slipper å redigere den selv. Shell oppdages automatisk; overstyr med f.eks. `./install.sh bash`.
+Brukte du ikke Homebrew, sletter du `~/.local/bin/navcd`, eller `navcd` i Go sin `bin`-mappe hvis du bygde det selv.
 
-Kjøres installasjonen på nytt, oppdateres den eksisterende blokken i stedet for å legge til en ny.
-
-**Avinstallere:** `filenav uninstall` (fjerner kun blokken installasjonen la til). Finner ikke terminalen `filenav`, bruk `~/.local/bin/filenav uninstall`.
+Vil du legge til funksjonen igjen, eller svarte du nei første gang? Kjør `navcd --setup`.
 
 ---
 
@@ -109,7 +115,7 @@ Marker det du vil ha med, trykk `c` eller `x`, gå til en annen mappe og trykk `
 
 ```shell
 make test   # kjør tester
-make build  # bygg til ./bin/filenav
+make build  # bygg til ./bin/navcd
 ```
 
 Se [RELEASING.md](RELEASING.md) for hvordan du lager en ny versjon.

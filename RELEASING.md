@@ -27,10 +27,8 @@ Bruk f.eks. `v1.0.0-rc1` for en prøveversjon. Da oppdateres ikke Homebrew, og `
    ```shell
    brew update
    brew install njaal0/tap/navcd
-   filenav install
+   navcd
    ```
-
-5. Legg kommandoene fra punkt 4 inn i README når de virker.
 
 Homebrew bygger programmet fra kildekoden og installerer Go selv når det trengs. Ferdige programmer måtte ha vært signert hos Apple for å kunne installeres på Mac med Homebrew uten å omgå sikkerhetssjekken i macOS.
 

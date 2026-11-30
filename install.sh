@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs filenav and the `navcd` shell command in one step.
+# Installs navcd and adds it to your shell in one step.
 #
 #   From a clone (needs Go):   ./install.sh
 #   Without one:               curl -fsSL https://raw.githubusercontent.com/njaal0/CLIFileDirectory/main/install.sh | sh
@@ -53,7 +53,7 @@ find_archive() {
         arm64 | aarch64) arch=arm64 ;;
         *) return 1 ;;
     esac
-    archive=filenav_${os}_${arch}.tar.gz
+    archive=navcd_${os}_${arch}.tar.gz
 }
 
 main() {
@@ -63,10 +63,10 @@ main() {
         script_dir=$(cd "$(dirname "$0")" && pwd)
     fi
 
-    if [ -n "$script_dir" ] && [ -f "$script_dir/cmd/filenav/main.go" ]; then
+    if [ -n "$script_dir" ] && [ -f "$script_dir/cmd/navcd/main.go" ]; then
         has go || fail "Go is required to build from source (https://go.dev/dl/)"
-        echo "→ Building filenav from $script_dir"
-        (cd "$script_dir" && go install ./cmd/filenav)
+        echo "→ Building navcd from $script_dir"
+        (cd "$script_dir" && go install ./cmd/navcd)
         bin_dir=$(go_bin_dir)
     else
         tmp=$(mktemp -d)
@@ -84,19 +84,19 @@ main() {
             if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
                 fail "the download doesn't match its checksum, so nothing was installed"
             fi
-            tar -xzf "$tmp/$archive" -C "$tmp" filenav
+            tar -xzf "$tmp/$archive" -C "$tmp" navcd
 
             bin_dir=${NAVCD_BIN_DIR:-$HOME/.local/bin}
             mkdir -p "$bin_dir"
             bin_dir=$(cd "$bin_dir" && pwd)
-            # Replacing the file in one step is safe even if filenav is running.
-            cp "$tmp/filenav" "$bin_dir/.filenav.new"
-            chmod 755 "$bin_dir/.filenav.new"
-            mv -f "$bin_dir/.filenav.new" "$bin_dir/filenav"
-            echo "→ Installed $bin_dir/filenav"
+            # Replacing the file in one step is safe even if navcd is running.
+            cp "$tmp/navcd" "$bin_dir/.navcd.new"
+            chmod 755 "$bin_dir/.navcd.new"
+            mv -f "$bin_dir/.navcd.new" "$bin_dir/navcd"
+            echo "→ Installed $bin_dir/navcd"
         elif has go; then
             echo "→ No download available, building from source with Go"
-            go install "$module/cmd/filenav@latest"
+            go install "$module/cmd/navcd@latest"
             bin_dir=$(go_bin_dir)
         else
             fail "no download available for this computer, and Go isn't installed (https://go.dev/dl/)"
@@ -104,7 +104,7 @@ main() {
     fi
 
     # The full path works even if the folder isn't on PATH.
-    "$bin_dir/filenav" install "$@"
+    "$bin_dir/navcd" --setup "$@"
 }
 
 # On the last line, so that nothing runs if the script is only partly downloaded.

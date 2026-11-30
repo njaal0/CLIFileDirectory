@@ -2,10 +2,12 @@ package state
 
 import "path/filepath"
 
-// Settings are view preferences kept between runs.
+// Settings are preferences kept between runs.
 type Settings struct {
 	ShowHidden bool   `json:"show_hidden"`
 	Sort       string `json:"sort"`
+	// SetupDeclined means not to offer to add the shell function.
+	SetupDeclined bool `json:"setup_declined"`
 }
 
 func (s *Store) settingsPath() string {

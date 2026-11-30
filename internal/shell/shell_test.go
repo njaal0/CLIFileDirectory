@@ -13,12 +13,12 @@ func TestInstallIsIdempotentAndUninstallRestores(t *testing.T) {
 	t.Setenv("ZDOTDIR", "")
 
 	rc := filepath.Join(home, ".zshrc")
-	original := "export FOO=1\n\nnavcd() {\n  cd \"$(command filenav)\"\n}\n"
+	original := "export FOO=1\n\nnavcd() {\n  cd \"$(command old)\"\n}\n"
 	if err := os.WriteFile(rc, []byte(original), 0644); err != nil {
 		t.Fatal(err)
 	}
 
-	res, err := Install("zsh", "/usr/local/bin/filenav")
+	res, err := Install("zsh", "/usr/local/bin/navcd")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestInstallIsIdempotentAndUninstallRestores(t *testing.T) {
 	}
 
 	// Second install with a new path replaces the block rather than appending.
-	res, err = Install("zsh", "/opt/my bin/filenav")
+	res, err = Install("zsh", "/opt/my bin/navcd")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestInstallIsIdempotentAndUninstallRestores(t *testing.T) {
 	if n := strings.Count(string(got), beginMarker); n != 1 {
 		t.Fatalf("found %d managed blocks, want 1:\n%s", n, got)
 	}
-	if !strings.Contains(string(got), `command '/opt/my bin/filenav' "$@"`) {
+	if !strings.Contains(string(got), `command '/opt/my bin/navcd' "$@"`) {
 		t.Errorf("block does not reference the new, quoted path:\n%s", got)
 	}
 	if !strings.HasPrefix(string(got), original) {
@@ -62,7 +62,7 @@ func TestInstallCreatesMissingConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("ZDOTDIR", "")
-	if _, err := Install("zsh", "/bin/filenav"); err != nil {
+	if _, err := Install("zsh", "/bin/navcd"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(filepath.Join(home, ".zshrc"))
@@ -72,23 +72,90 @@ func TestInstallCreatesMissingConfig(t *testing.T) {
 }
 
 func TestUnsupportedShell(t *testing.T) {
-	if _, err := Install("tcsh", "/bin/filenav"); err == nil {
+	if _, err := Install("tcsh", "/bin/navcd"); err == nil {
 		t.Error("expected error for unsupported shell")
 	}
 }
 
 func TestQuote(t *testing.T) {
 	cases := map[string]string{
-		"/usr/bin/filenav": "/usr/bin/filenav",
-		"/a b/filenav":     "'/a b/filenav'",
-		"/it's/filenav":    `'/it'\''s/filenav'`,
+		"/usr/bin/navcd": "/usr/bin/navcd",
+		"/a b/navcd":     "'/a b/navcd'",
+		"/it's/navcd":    `'/it'\''s/navcd'`,
 	}
 	for in, want := range cases {
 		if got := quote(in, false); got != want {
 			t.Errorf("quote(%q) = %s, want %s", in, got, want)
 		}
 	}
-	if got := quote("/it's/filenav", true); got != `'/it\'s/filenav'` {
+	if got := quote("/it's/navcd", true); got != `'/it\'s/navcd'` {
 		t.Errorf("fish quote = %s", got)
+	}
+}
+
+func TestReplacesBlockFromFilenav(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("ZDOTDIR", "")
+	rc := filepath.Join(home, ".zshrc")
+	os.WriteFile(rc, []byte("a=1\n\n"+beginMarkers[1]+"\nnavcd() {\n  old filenav\n}\n"+endMarker+"\n\nb=2\n"), 0644)
+
+	if ok, err := Installed("zsh", "/bin/navcd"); ok || err != nil {
+		t.Errorf("before: %v, %v", ok, err)
+	}
+	if res, err := Install("zsh", "/bin/navcd"); err != nil || !res.Updated {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if ok, err := Installed("zsh", "/bin/navcd"); !ok || err != nil {
+		t.Errorf("after: %v, %v", ok, err)
+	}
+	if ok, _ := Installed("zsh", "/other/navcd"); ok {
+		t.Error("a function for another program counts as installed")
+	}
+	got, _ := os.ReadFile(rc)
+	if s := string(got); strings.Contains(s, "filenav") || !strings.HasPrefix(s, "a=1\n\nb=2\n") {
+		t.Errorf("got:\n%s", s)
+	}
+}
+
+func TestMissingEndMarkerKeepsUsersContent(t *testing.T) {
+	content := beginMarker + "\nold\n# the end marker was deleted\nmine=1\n\n" +
+		beginMarker + "\nnew\n" + endMarker + "\nalso_mine=2\n" + endMarker + "\n"
+	got, found := removeBlock(content)
+	if !found || !strings.Contains(got, "mine=1") || !strings.Contains(got, "also_mine=2") || strings.Contains(got, "new") {
+		t.Errorf("found %v, got:\n%s", found, got)
+	}
+}
+
+func TestFishKeepsUsersOwnFunction(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	path := filepath.Join(config, "fish", "functions", "navcd.fish")
+
+	if _, err := Install("fish", "/bin/navcd"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := Installed("fish", "/bin/navcd"); !ok {
+		t.Error("not installed")
+	}
+	if _, removed, err := Uninstall("fish"); !removed || err != nil {
+		t.Errorf("uninstall: %v, %v", removed, err)
+	}
+
+	for content, ours := range map[string]bool{
+		"function navcd\n    cd ~/mine\nend\n":                                  false,
+		"function navcd\n    set -l dir (command /go/bin/filenav $argv)\nend\n": true,
+	} {
+		os.WriteFile(path, []byte(content), 0644)
+		if !ours {
+			if _, removed, _ := Uninstall("fish"); removed {
+				t.Error("removed the user's own function")
+			}
+		}
+		_, err := Install("fish", "/bin/navcd")
+		got, _ := os.ReadFile(path)
+		if replaced := string(got) != content; replaced != ours || (err == nil) != ours {
+			t.Errorf("%q: replaced %v, err %v", content, replaced, err)
+		}
 	}
 }
