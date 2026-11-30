@@ -236,28 +236,49 @@ func TestReadPreview(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f")
 
 	write(t, path, "a\tb\r\n\x1b[31mred\nthird")
-	lines, err := ReadPreview(path, 2)
-	if err != nil {
-		t.Fatal(err)
+	lines, truncated, err := ReadPreview(path, 2)
+	if err != nil || !truncated {
+		t.Fatal(truncated, err)
 	}
 	if got := strings.Join(lines, "|"); got != "a    b|·[31mred" {
 		t.Errorf("got %q", got)
 	}
 
 	// A multi-byte character cut in half by the read limit is still text.
-	write(t, path, "x"+strings.Repeat("å", 16*1024))
-	if _, err := ReadPreview(path, 1); err != nil {
-		t.Errorf("long UTF-8 file: %v", err)
+	write(t, path, "x"+strings.Repeat("å", previewBytes))
+	if _, truncated, err := ReadPreview(path, 1); err != nil || !truncated {
+		t.Errorf("long UTF-8 file: truncated %v, %v", truncated, err)
 	}
 
 	for _, content := range []string{"a\x00b", "bad \xff\xfe bytes in the middle"} {
 		write(t, path, content)
-		if _, err := ReadPreview(path, 1); !errors.Is(err, ErrBinary) {
+		if _, _, err := ReadPreview(path, 1); !errors.Is(err, ErrBinary) {
 			t.Errorf("%q: got %v, want ErrBinary", content, err)
 		}
 	}
 
-	if _, err := ReadPreview(path+"-missing", 1); !os.IsNotExist(err) {
+	if _, _, err := ReadPreview(path+"-missing", 1); !os.IsNotExist(err) {
 		t.Errorf("missing file: got %v", err)
+	}
+}
+
+func TestPreviewLineCount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f")
+	for content, want := range map[string]int{"a\nb\n": 2, "a\nb": 2, "a\n\n": 2, "": 1} {
+		write(t, path, content)
+		if lines, truncated, _ := ReadPreview(path, 2); len(lines) != want || truncated {
+			t.Errorf("%q: %d lines, truncated %v", content, len(lines), truncated)
+		}
+	}
+}
+
+func TestParseSort(t *testing.T) {
+	for _, mode := range []SortMode{SortName, SortModified, SortSize} {
+		if ParseSort(mode.String()) != mode {
+			t.Errorf("%s doesn't survive saving", mode)
+		}
+	}
+	if ParseSort("nonsense") != SortName {
+		t.Error("unknown values should sort by name")
 	}
 }

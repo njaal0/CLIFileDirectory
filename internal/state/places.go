@@ -2,9 +2,6 @@
 package state
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,8 +98,9 @@ func sortedVisits(visits []Visit, now time.Time) []Visit {
 	return out
 }
 
-// Store reads and writes Places as a JSON file. Every change starts from what
-// is on disk, so navcd sessions in several terminals keep each other's changes.
+// Store keeps Places in a JSON file, and Settings in another one next to it.
+// Every change starts from what is on disk, so navcd sessions in several
+// terminals keep each other's changes.
 type Store struct{ path string }
 
 func NewStore(path string) *Store { return &Store{path: path} }
@@ -118,20 +116,7 @@ func DefaultStore() *Store {
 }
 
 func (s *Store) Load() (Places, error) {
-	var p Places
-	if s.path == "" {
-		return p, errors.New("can't find a folder to save places in")
-	}
-	data, err := os.ReadFile(s.path)
-	if os.IsNotExist(err) {
-		return p, nil
-	} else if err != nil {
-		return p, fmt.Errorf("can't read saved places: %w", err)
-	}
-	if err := json.Unmarshal(data, &p); err != nil {
-		return Places{}, fmt.Errorf("saved places are damaged, fix or delete %s: %w", s.path, err)
-	}
-	return p, nil
+	return load[Places](s.path, "places")
 }
 
 // RecordVisit notes that the user ended up in path.
@@ -174,42 +159,6 @@ func without(paths []string, path string) []string {
 	return slices.DeleteFunc(paths, func(p string) bool { return p == path })
 }
 
-// update applies change to what's on disk. If the file can't be read it is
-// left alone rather than replaced. The new version is written to a temporary
-// file first, so a crash can't leave a half-written one behind.
 func (s *Store) update(change func(*Places)) (Places, error) {
-	p, err := s.Load()
-	if err != nil {
-		return p, err
-	}
-	change(&p)
-
-	if err := s.write(p); err != nil {
-		return p, fmt.Errorf("can't save places: %w", err)
-	}
-	return p, nil
-}
-
-func (s *Store) write(p Places) error {
-	data, err := json.MarshalIndent(p, "", "  ")
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "places-*.tmp") // only readable by the user
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // does nothing once renamed
-	_, err = tmp.Write(append(data, '\n'))
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), s.path)
+	return update(s.path, "places", change)
 }

@@ -1,0 +1,33 @@
+# Lage en ny versjon
+
+## Hver gang
+
+Sjekk at testene på `main` er grønne på GitHub, og lag en tag:
+
+```shell
+git switch main && git pull
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+GitHub kjører testene på nytt og lager en release med ferdige programmer for macOS og Linux. Det er disse `install.sh` laster ned. Er Homebrew satt opp (se under), oppdateres det også.
+
+Bruk f.eks. `v1.0.0-rc1` for en prøveversjon. Da oppdateres ikke Homebrew, og `install.sh` fortsetter å bruke siste vanlige versjon.
+
+## Sette opp Homebrew (én gang)
+
+1. Lag et offentlig repo som heter `homebrew-tap`, og huk av for å legge til en README. Repoet kan ikke være tomt.
+2. Lag et [fine-grained token](https://github.com/settings/personal-access-tokens/new) som **bare** har tilgang til `homebrew-tap`, med **Contents: Read and write**.
+3. Gå til *Settings → Secrets and variables → Actions* i dette repoet, og lagre tokenet som `HOMEBREW_TAP_TOKEN`. Når det utløper, må det byttes ut.
+4. Lag en ny versjon som beskrevet over, og test den:
+
+   ```shell
+   brew install njaal0/tap/navcd
+   filenav install
+   ```
+
+5. Legg kommandoene fra punkt 4 inn i README når de virker.
+
+Homebrew bygger programmet fra kildekoden og installerer Go selv når det trengs. Ferdige programmer måtte ha vært signert hos Apple for å kunne installeres på Mac med Homebrew uten å omgå sikkerhetssjekken i macOS.
+
+Formelen lages av `packaging/formula.sh`. Gjør endringer der og ikke i `homebrew-tap`, siden filen der overskrives for hver nye versjon.

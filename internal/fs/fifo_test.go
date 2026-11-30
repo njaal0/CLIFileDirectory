@@ -23,7 +23,7 @@ func TestReadPreviewDoesNotBlockOnPipes(t *testing.T) {
 	for _, path := range []string{pipe, link} {
 		done := make(chan error, 1)
 		go func() {
-			_, err := ReadPreview(path, 10)
+			_, _, err := ReadPreview(path, 10)
 			done <- err
 		}()
 		select {

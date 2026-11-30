@@ -1,16 +1,22 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
+	"github.com/njaal0/CLIFileDirectory/internal/highlight"
 )
 
 const (
-	previewMaxLines = 200
+	previewMaxLines  = 2000
+	previewMaxColumn = 500 // longer lines, as in minified files, are cut off
+	previewScroll    = 5   // lines at a time
+	// How long highlighting may take before we settle for plain text.
+	highlightTimeout = 3 * time.Second
 	// How long a load may take before "loading…" appears. Most finish well
 	// within this, and showing it right away would flicker while scrolling.
 	previewSlowAfter = 150 * time.Millisecond
@@ -28,10 +34,12 @@ const (
 )
 
 type preview struct {
-	kind    previewKind
-	lines   []string   // previewText
-	entries []fs.Entry // previewDir
-	err     string
+	kind      previewKind
+	lines     []string           // previewText
+	spans     [][]highlight.Span // lines with highlighting, or nil
+	truncated bool               // there's more than what's in lines
+	entries   []fs.Entry         // previewDir
+	err       string
 }
 
 // previewState tracks the preview of the selected entry. Files are read in a
@@ -41,6 +49,14 @@ type previewState struct {
 	path string // what data shows, or will show once loaded
 	data preview
 	slow bool // the current load is taking a while
+
+	offset int                // how far it's scrolled
+	cancel context.CancelFunc // stops highlighting
+}
+
+type previewHighlightedMsg struct {
+	id    int
+	spans [][]highlight.Span
 }
 
 type previewLoadedMsg struct {
@@ -84,10 +100,50 @@ func (m *Model) syncPreview() tea.Cmd {
 	)
 }
 
-func (m *Model) previewLoaded(msg previewLoadedMsg) {
-	if msg.id == m.preview.id {
-		m.preview.data = msg.data
+// previewLoaded shows a loaded preview. Text is shown right away and then
+// highlighted, which can take a moment.
+func (m *Model) previewLoaded(msg previewLoadedMsg) tea.Cmd {
+	if msg.id != m.preview.id {
+		return nil
 	}
+	m.preview.data = msg.data
+	if msg.data.kind != previewText {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), highlightTimeout)
+	m.preview.cancel = cancel
+	name, lines := filepath.Base(m.preview.path), msg.data.lines
+	return func() tea.Msg {
+		defer cancel()
+		return previewHighlightedMsg{msg.id, highlight.Lines(ctx, name, lines)}
+	}
+}
+
+func (m *Model) previewHighlighted(msg previewHighlightedMsg) {
+	if msg.id == m.preview.id {
+		m.preview.data.spans = msg.spans
+	}
+}
+
+// previewLen is the number of lines that can be scrolled through.
+func (p preview) previewLen() int {
+	if p.kind == previewDir {
+		return len(p.entries)
+	}
+	return len(p.lines)
+}
+
+// previewRows is the room for content, below the name, details and a blank
+// line.
+func (m *Model) previewRows() int { return max(1, m.listHeight()-3) }
+
+func (m *Model) scrollPreview(delta int) {
+	m.preview.offset = m.previewOffset(m.preview.offset + delta)
+}
+
+// previewOffset limits offset to what can be scrolled to right now.
+func (m *Model) previewOffset(offset int) int {
+	return max(0, min(offset, m.preview.data.previewLen()-m.previewRows()))
 }
 
 func (m *Model) previewSlow(msg previewSlowMsg) {
@@ -99,6 +155,9 @@ func (m *Model) previewSlow(msg previewSlowMsg) {
 // invalidatePreview drops the current preview and any load in progress, so
 // the next syncPreview reads it again.
 func (m *Model) invalidatePreview() {
+	if m.preview.cancel != nil {
+		m.preview.cancel()
+	}
 	m.preview = previewState{id: m.preview.id + 1}
 }
 
@@ -118,10 +177,17 @@ func loadPreview(path string, isDir, showHidden bool, sortMode fs.SortMode) prev
 		return preview{kind: previewDir, entries: visible}
 	}
 
-	lines, err := fs.ReadPreview(path, previewMaxLines)
+	lines, truncated, err := fs.ReadPreview(path, previewMaxLines)
+	for i, line := range lines {
+		if len(line) > previewMaxColumn { // in bytes, so a quick first check
+			if r := []rune(line); len(r) > previewMaxColumn {
+				lines[i] = string(r[:previewMaxColumn])
+			}
+		}
+	}
 	switch {
 	case err == nil:
-		return preview{kind: previewText, lines: lines}
+		return preview{kind: previewText, lines: lines, truncated: truncated}
 	case errors.Is(err, fs.ErrBinary):
 		return preview{kind: previewBinary}
 	case errors.Is(err, fs.ErrNotRegular):

@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
+	"github.com/njaal0/CLIFileDirectory/internal/git"
 	"github.com/njaal0/CLIFileDirectory/internal/state"
 )
 
@@ -49,6 +50,7 @@ type Model struct {
 	messageErr bool
 
 	preview previewState
+	git     gitState
 
 	back, forward []location
 
@@ -77,12 +79,18 @@ func NewModel(startPath string, store *state.Store) *Model {
 	} else {
 		m.places = places
 	}
+	if settings, err := store.LoadSettings(); err != nil {
+		m.setError(err)
+	} else {
+		m.showHidden = settings.ShowHidden
+		m.sortMode = fs.ParseSort(settings.Sort)
+	}
 	m.loadDir(startPath, "")
 	return m
 }
 
 func (m *Model) Init() tea.Cmd {
-	return m.syncPreview()
+	return tea.Batch(m.syncPreview(), m.syncGit())
 }
 
 // listHeight is the number of file rows that fit on screen.
@@ -105,7 +113,9 @@ func (m *Model) loadDir(path, selectName string) bool {
 	if path != m.CurrentPath {
 		m.filter = ""
 		m.marks = nil
+		m.git.status = git.Status{}
 	}
+	m.git.stale = true
 	m.CurrentPath = path
 	m.all = entries
 	m.pruneMarks()
@@ -192,6 +202,14 @@ func clampView(sel, offset, n, rows int) (int, int) {
 	offset = max(sel-rows+1, min(offset, sel))
 	offset = max(0, min(offset, n-rows))
 	return sel, offset
+}
+
+// saveSettings saves a view preference. If that fails, it still applies until
+// the app is closed.
+func (m *Model) saveSettings(change func(*state.Settings)) {
+	if err := m.store.UpdateSettings(change); err != nil {
+		m.setError(err)
+	}
 }
 
 func (m *Model) setInfo(msg string) {

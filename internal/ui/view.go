@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/njaal0/CLIFileDirectory/internal/highlight"
 )
 
 const (
@@ -162,6 +163,10 @@ func (m *Model) listLines(width, rows int) []string {
 	}
 	// Reserve a column for the scrollbar.
 	nameW := width - 3 - metaW - 2 // after the cursor, selection dot and a space
+	showGit := m.git.status.Any() && nameW > 10
+	if showGit {
+		nameW -= 2
+	}
 	thumbStart, thumbEnd := scrollThumb(len(m.Entries), rows, m.ScrollOffset)
 
 	for row := 0; row < rows; row++ {
@@ -201,13 +206,19 @@ func (m *Model) listLines(width, rows int) []string {
 			meta += "  " + fmt.Sprintf("%-*s", dateColWidth, formatTime(e.ModTime))
 		}
 
+		marker, markerStyle := "", footerStyle
+		if showGit {
+			marker, markerStyle = gitMarker(m.git.status.Of(e.Name))
+			marker = " " + marker
+		}
+
 		marked := m.marks[e.Name]
 		if i == m.SelectedIdx {
 			cursor := "▶  "
 			if marked {
 				cursor = "▶● "
 			}
-			lines[row] = selectedStyle.Render(cursor+name) + selectedMetaStyle.Render(meta+" ") + bar
+			lines[row] = selectedStyle.Render(cursor+name+marker) + selectedMetaStyle.Render(meta+" ") + bar
 			continue
 		}
 
@@ -226,7 +237,7 @@ func (m *Model) listLines(width, rows int) []string {
 		if marked {
 			prefix = keyStyle.Render(" ● ")
 		}
-		lines[row] = prefix + m.highlight(name, style) + footerStyle.Render(meta+" ") + bar
+		lines[row] = prefix + m.highlight(name, style) + markerStyle.Render(marker) + footerStyle.Render(meta+" ") + bar
 	}
 	return lines
 }
@@ -284,14 +295,10 @@ func (m *Model) previewLines(width, rows int) []string {
 			}
 
 		case previewDir:
-			add(" " + footerStyle.Render(fit(plural(len(p.entries), "item"), inner)) + " ")
+			start, end, pos := m.previewWindow()
+			add(" " + footerStyle.Render(fit(plural(len(p.entries), "item")+pos, inner)) + " ")
 			add(spaces(width))
-			room := rows - len(lines)
-			for i, c := range p.entries {
-				if i == room-1 && len(p.entries) > room {
-					add(" " + footerStyle.Render(fit(fmt.Sprintf("… %d more", len(p.entries)-i), inner)) + " ")
-					break
-				}
+			for _, c := range p.entries[start:end] {
 				name := c.Name
 				style := fileStyle
 				if c.IsDir {
@@ -308,14 +315,21 @@ func (m *Model) previewLines(width, rows int) []string {
 			}
 
 		case previewText:
-			add(" " + footerStyle.Render(fit(humanSize(e.Size)+" · "+formatTime(e.ModTime), inner)) + " ")
+			start, end, pos := m.previewWindow()
+			add(" " + footerStyle.Render(fit(humanSize(e.Size)+" · "+formatTime(e.ModTime)+pos, inner)) + " ")
 			add(spaces(width))
-			if len(p.lines) == 0 || (len(p.lines) == 1 && p.lines[0] == "") {
+			if len(p.lines) == 1 && p.lines[0] == "" {
 				add(" " + footerStyle.Render(fit("empty file", inner)) + " ")
+				break
 			}
-			for n, l := range p.lines {
-				no := fmt.Sprintf("%3d ", n+1)
-				add(" " + lineNoStyle.Render(no) + previewStyle.Render(fit(l, inner-len(no))) + " ")
+			digits := max(3, len(fmt.Sprint(len(p.lines))))
+			textW := max(0, inner-digits-1)
+			for i := start; i < end; i++ {
+				text := previewStyle.Render(fit(p.lines[i], textW))
+				if p.spans != nil {
+					text = renderSpans(p.spans[i], textW)
+				}
+				add(" " + lineNoStyle.Render(fmt.Sprintf("%*d ", digits, i+1)) + text + " ")
 			}
 
 		case previewBinary:
@@ -337,6 +351,30 @@ func (m *Model) previewLines(width, rows int) []string {
 		lines = append(lines, spaces(width))
 	}
 	return lines
+}
+
+// previewWindow returns which lines of the preview are visible, and a note
+// about the position if they aren't all.
+func (m *Model) previewWindow() (start, end int, pos string) {
+	total := m.preview.data.previewLen()
+	start = m.previewOffset(m.preview.offset)
+	end = min(start+m.previewRows(), total)
+	if more := m.preview.data.truncated; more || end-start < total {
+		pos = fmt.Sprintf(" · %d–%d of %d", start+1, end, total)
+		if more {
+			pos += "+"
+		}
+	}
+	return start, end, pos
+}
+
+// renderSpans draws a highlighted line exactly width cells wide.
+func renderSpans(spans []highlight.Span, width int) string {
+	var b strings.Builder
+	for _, s := range spans {
+		b.WriteString(syntaxStyles[s.Kind].Render(s.Text))
+	}
+	return fit(b.String(), width)
 }
 
 // ── status bar & footer ─────────────────────────────────────────────────
@@ -511,6 +549,9 @@ func helpContent(width, rows int) []string {
 			{"F", "find in subfolders"},
 			{".", "show / hide hidden files"},
 			{"s", "cycle sort: name, modified, size"},
+			{"J  K", "scroll the preview"},
+			{"ctrl+r", "refresh files and git status"},
+			{"M A ? !", "git: modified, added, new, conflict"},
 			{"o  ↵ on file", "open with default app"},
 			{"y", "copy path to clipboard"},
 		}},
@@ -583,7 +624,7 @@ func (m *Model) helpLines(width, rows int) []string {
 
 // ── helpers ─────────────────────────────────────────────────────────────
 
-// fit truncates plain text to w cells and pads it to exactly w.
+// fit truncates text, which may be styled, to w cells and pads it to exactly w.
 func fit(s string, w int) string {
 	if w <= 0 {
 		return ""

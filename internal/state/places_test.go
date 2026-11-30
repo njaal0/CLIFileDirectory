@@ -116,3 +116,26 @@ func TestMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestSettings(t *testing.T) {
+	s := newStore(t)
+	if got, err := s.LoadSettings(); err != nil || got != (Settings{}) {
+		t.Errorf("without a file: %+v, %v", got, err)
+	}
+	s.UpdateSettings(func(x *Settings) { x.Sort = "size" })
+	s.UpdateSettings(func(x *Settings) { x.ShowHidden = true })
+	if got, _ := s.LoadSettings(); got != (Settings{ShowHidden: true, Sort: "size"}) {
+		t.Errorf("got %+v", got)
+	}
+
+	os.WriteFile(s.settingsPath(), []byte("{oops"), 0600)
+	if s.UpdateSettings(func(x *Settings) { x.Sort = "name" }) == nil {
+		t.Error("expected an error for a damaged file")
+	}
+	if got, _ := os.ReadFile(s.settingsPath()); string(got) != "{oops" {
+		t.Errorf("damaged file was changed to %q", got)
+	}
+	if _, err := s.SetBookmark("/a", true); err != nil {
+		t.Errorf("damaged settings shouldn't affect bookmarks: %v", err)
+	}
+}

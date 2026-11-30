@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -12,6 +14,9 @@ import (
 	"github.com/njaal0/CLIFileDirectory/internal/state"
 	"github.com/njaal0/CLIFileDirectory/internal/ui"
 )
+
+// version is set when building a release.
+var version string
 
 const usage = `filenav — browse your filesystem and cd into the folder you end on.
 
@@ -22,6 +27,7 @@ Usage:
   filenav uninstall [shell] Remove the navcd command from your shell
   filenav init <shell>      Print the navcd function instead of installing it
   filenav [dir]             Run the browser directly; prints the final path
+  filenav --version         Print the version
 
 Inside the browser press ? for all keybindings.
 `
@@ -36,6 +42,9 @@ func main() {
 			os.Exit(runUninstall(args[1:]))
 		case "init":
 			os.Exit(runInit(args[1:]))
+		case "--version":
+			fmt.Println("filenav", currentVersion())
+			return
 		case "-h", "--help", "help":
 			fmt.Fprint(os.Stderr, usage)
 			return
@@ -144,13 +153,37 @@ func binaryPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		p = resolved
-	}
 	if strings.Contains(p, string(filepath.Separator)+"go-build") {
 		return "", fmt.Errorf("filenav is running from a temporary `go run` build; install it first with `go install ./cmd/filenav`")
 	}
-	return p, nil
+	return stablePath(p), nil
+}
+
+// stablePath prefers the filenav on PATH if it's the same program as exe.
+// Homebrew keeps each version in a folder of its own and puts a link to the
+// current one on PATH, so only the link still works after an upgrade.
+func stablePath(exe string) string {
+	found, err := exec.LookPath("filenav")
+	if err != nil || !filepath.IsAbs(found) {
+		return exe
+	}
+	a, errA := os.Stat(found)
+	b, errB := os.Stat(exe)
+	if errA != nil || errB != nil || !os.SameFile(a, b) {
+		return exe
+	}
+	return found
+}
+
+func currentVersion() string {
+	if version != "" {
+		return version
+	}
+	// Set by `go install …@version`.
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(unknown)"
 }
 
 func runInstall(args []string) int {

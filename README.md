@@ -19,18 +19,16 @@ En liten terminal-filutforsker skrevet i Go. Naviger i filsystemet med piltasten
 
 ## Installasjon
 
-Krever Go **1.24+**.
+```shell
+curl -fsSL https://raw.githubusercontent.com/njaal0/CLIFileDirectory/main/install.sh | sh
+```
 
-Fra en klone av repoet:
+Skriptet laster ned et ferdig program til `~/.local/bin` og kontrollerer det mot sjekksummen. Finnes det ikke et ferdig program for maskinen din, bygges det fra kildekoden. Det krever Go **1.24+**.
+
+Du kan også bygge fra en klone av repoet (krever Go):
 
 ```shell
 ./install.sh        # eller: make install
-```
-
-Uten å klone:
-
-```shell
-curl -fsSL https://raw.githubusercontent.com/njaal0/CLIFileDirectory/main/install.sh | sh
 ```
 
 Åpne en ny terminal, og kjør:
@@ -39,11 +37,11 @@ curl -fsSL https://raw.githubusercontent.com/njaal0/CLIFileDirectory/main/instal
 navcd
 ```
 
-Installasjonen bygger `filenav` og legger `navcd`-kommandoen inn i shell-configen din (`~/.zshrc`, `~/.bashrc`/`~/.bash_profile`, eller fish), så du slipper å redigere den selv. Shell oppdages automatisk; overstyr med f.eks. `./install.sh bash`.
+Installasjonen legger `navcd`-kommandoen inn i shell-configen din (`~/.zshrc`, `~/.bashrc`/`~/.bash_profile`, eller fish), så du slipper å redigere den selv. Shell oppdages automatisk; overstyr med f.eks. `./install.sh bash`.
 
 Kjøres installasjonen på nytt, oppdateres den eksisterende blokken i stedet for å legge til en ny.
 
-**Avinstallere:** `filenav uninstall` (fjerner kun blokken installasjonen la til).
+**Avinstallere:** `filenav uninstall` (fjerner kun blokken installasjonen la til). Finner ikke terminalen `filenav`, bruk `~/.local/bin/filenav uninstall`.
 
 ---
 
@@ -75,6 +73,8 @@ Trykk `?` i programmet for full oversikt.
 | `F` | Søk i undermapper |
 | `.` | Vis / skjul skjulte filer |
 | `s` | Bytt sortering: navn, endret, størrelse |
+| `J` / `K` | Rull ned / opp i forhåndsvisningen (eller `Shift` + `↓` / `↑`) |
+| `Ctrl+R` | Oppdater filer og Git-status |
 | `n` / `f` | Ny mappe / ny fil |
 | `r` | Gi nytt navn |
 | `Mellomrom` / `a` | Marker én / alle |
@@ -86,6 +86,14 @@ Trykk `?` i programmet for full oversikt.
 | `y` | Kopier stien til utklippstavlen |
 | `q` | Avslutt og `cd` inn i mappen |
 | `Ctrl+C` | Avslutt uten å bytte mappe |
+
+Sortering og visning av skjulte filer huskes til neste gang.
+
+### Git-status
+
+I et Git-repo vises endringer ved siden av filnavnet: `M` endret, `A` lagt til, `?` ny og `!` konflikt. En mappe viser den viktigste endringen i den.
+
+Et repo kan ha innstillinger som får Git til å kjøre programmer. Slike programmer startes aldri når du blar i mapper. Statusen vises derfor ikke for repoer som definerer egne filtre (f.eks. `git lfs install --local`), eller for delvise kloner (`git clone --filter`). Vanlig `git lfs install` fungerer som normalt.
 
 ### Kopiere og flytte
 
@@ -103,3 +111,5 @@ Marker det du vil ha med, trykk `c` eller `x`, gå til en annen mappe og trykk `
 make test   # kjør tester
 make build  # bygg til ./bin/filenav
 ```
+
+Se [RELEASING.md](RELEASING.md) for hvordan du lager en ny versjon.

@@ -4,6 +4,7 @@ import (
 	"os"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/njaal0/CLIFileDirectory/internal/highlight"
 )
 
 // renderer is bound to stderr — the actual terminal output — so that lipgloss
@@ -45,7 +46,7 @@ var (
 	keyStyle       = renderer.NewStyle().Foreground(colAccent).Bold(true)
 	separatorStyle = renderer.NewStyle().Foreground(colFaint)
 	lineNoStyle    = renderer.NewStyle().Foreground(colFaint)
-	previewStyle   = renderer.NewStyle().Foreground(colMuted)
+	previewStyle   = renderer.NewStyle().Foreground(colText)
 
 	infoStyle  = renderer.NewStyle().Foreground(colAccent)
 	errorStyle = renderer.NewStyle().Foreground(colWarn).Bold(true)
@@ -56,3 +57,13 @@ var (
 
 	badgeStyle = renderer.NewStyle().Foreground(colBright).Background(colSelectBg).Padding(0, 1)
 )
+
+// syntaxStyles colors source code in the preview.
+var syntaxStyles = map[highlight.Kind]lipgloss.Style{
+	highlight.Plain:   previewStyle,
+	highlight.Comment: renderer.NewStyle().Foreground(colMuted).Italic(true),
+	highlight.Keyword: renderer.NewStyle().Foreground(colAccent).Bold(true),
+	highlight.String:  renderer.NewStyle().Foreground(colDir),
+	highlight.Number:  renderer.NewStyle().Foreground(colDir),
+	highlight.Name:    renderer.NewStyle().Foreground(colBright),
+}

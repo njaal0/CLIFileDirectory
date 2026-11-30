@@ -11,18 +11,25 @@ import (
 	"github.com/aymanbagabas/go-osc52/v2"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
+	"github.com/njaal0/CLIFileDirectory/internal/state"
 )
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := m.handle(msg)
-	// Any message can change the selection, so check the preview after each.
-	return m, tea.Batch(cmd, m.syncPreview())
+	// Any message can change the selection or folder, so check both after each.
+	return m, tea.Batch(cmd, m.syncPreview(), m.syncGit())
 }
 
 func (m *Model) handle(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case previewLoadedMsg:
-		m.previewLoaded(msg)
+		return m.previewLoaded(msg)
+
+	case previewHighlightedMsg:
+		m.previewHighlighted(msg)
+
+	case gitLoadedMsg:
+		m.gitLoaded(msg)
 
 	case previewSlowMsg:
 		m.previewSlow(msg)
@@ -110,6 +117,15 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 		m.moveSelection(-1)
 	case "down", "j":
 		m.moveSelection(1)
+	case "K", "shift+up":
+		m.scrollPreview(-previewScroll)
+	case "J", "shift+down":
+		m.scrollPreview(previewScroll)
+	case "ctrl+r":
+		m.reload("")
+		if !m.messageErr {
+			m.setInfo("refreshed")
+		}
 	case "pgup", "ctrl+b":
 		m.moveSelection(-page)
 	case "pgdown", "ctrl+f":
@@ -172,11 +188,13 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 		} else {
 			m.setInfo("hiding hidden files")
 		}
+		m.saveSettings(func(s *state.Settings) { s.ShowHidden = m.showHidden })
 
 	case "s":
 		m.sortMode = m.sortMode.Next()
 		m.reload("")
 		m.setInfo("sorted by " + m.sortMode.String())
+		m.saveSettings(func(s *state.Settings) { s.Sort = m.sortMode.String() })
 
 	case "n":
 		m.mode = modeNewDir

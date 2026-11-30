@@ -48,6 +48,16 @@ func (s SortMode) String() string {
 	}
 }
 
+// ParseSort is the opposite of String. Unknown values sort by name.
+func ParseSort(s string) SortMode {
+	for _, mode := range []SortMode{SortModified, SortSize} {
+		if s == mode.String() {
+			return mode
+		}
+	}
+	return SortName
+}
+
 // Next cycles to the following sort mode.
 func (s SortMode) Next() SortMode { return (s + 1) % 3 }
 
@@ -241,32 +251,40 @@ var (
 	ErrBinary     = errors.New("binary file")
 )
 
-// ReadPreview returns up to maxLines lines of a text file. Symlinks are
-// followed. Pipes, sockets and devices are rejected with ErrNotRegular before
-// being opened, since merely opening one can block forever.
-func ReadPreview(path string, maxLines int) ([]string, error) {
+// previewBytes is how much of a file ReadPreview reads at most.
+const previewBytes = 256 * 1024
+
+// ReadPreview returns up to maxLines lines of a text file, and whether that
+// left anything out. Symlinks are followed. Pipes, sockets and devices are
+// rejected with ErrNotRegular before being opened, since merely opening one
+// can block forever.
+func ReadPreview(path string, maxLines int) (lines []string, truncated bool, err error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, ErrNotRegular
+		return nil, false, ErrNotRegular
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer f.Close()
 
-	buf := make([]byte, 16*1024)
+	// One extra byte shows whether there is more.
+	buf := make([]byte, previewBytes+1)
 	n, err := io.ReadFull(f, buf)
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
-		return nil, err
+		return nil, false, err
+	}
+	if truncated = n > previewBytes; truncated {
+		n = previewBytes
 	}
 	buf = buf[:n]
 
 	if bytes.IndexByte(buf, 0) >= 0 {
-		return nil, ErrBinary
+		return nil, false, ErrBinary
 	}
 	// The read may have cut a multi-byte rune in half; drop up to 3 trailing
 	// bytes before deciding the content isn't UTF-8 text.
@@ -274,7 +292,7 @@ func ReadPreview(path string, maxLines int) ([]string, error) {
 		buf = buf[:len(buf)-1]
 	}
 	if !utf8.Valid(buf) {
-		return nil, ErrBinary
+		return nil, false, ErrBinary
 	}
 
 	text := strings.ReplaceAll(string(buf), "\r\n", "\n")
@@ -287,9 +305,13 @@ func ReadPreview(path string, maxLines int) ([]string, error) {
 		}
 		return '·'
 	}, text)
-	all := strings.Split(text, "\n")
-	if len(all) > maxLines {
-		all = all[:maxLines]
+	if !truncated {
+		// A line break at the end doesn't start another line.
+		text = strings.TrimSuffix(text, "\n")
 	}
-	return all, nil
+	lines = strings.Split(text, "\n")
+	if len(lines) > maxLines {
+		lines, truncated = lines[:maxLines], true
+	}
+	return lines, truncated, nil
 }
