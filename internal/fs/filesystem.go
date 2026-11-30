@@ -194,11 +194,12 @@ func nameTaken(oldPath, newPath string) (bool, error) {
 }
 
 // MoveToTrash moves a file or directory to the user's trash instead of
-// deleting it permanently.
-func MoveToTrash(path string) error {
+// deleting it permanently. The result can be used to restore it. macOS doesn't
+// let most programs list the Trash, so it can't be found by searching.
+func MoveToTrash(path string) (Moved, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return Moved{}, err
 	}
 
 	var trashDir, infoDir string
@@ -212,37 +213,44 @@ func MoveToTrash(path string) error {
 		trashDir = filepath.Join(base, "Trash", "files")
 		infoDir = filepath.Join(base, "Trash", "info")
 		if err := os.MkdirAll(infoDir, 0700); err != nil {
-			return err
+			return Moved{}, err
 		}
 	}
 	if err := os.MkdirAll(trashDir, 0700); err != nil {
-		return err
+		return Moved{}, err
 	}
 
-	name := filepath.Base(path)
-	dest := filepath.Join(trashDir, name)
-	if exists(dest) {
-		ext := filepath.Ext(name)
-		stem := strings.TrimSuffix(name, ext) + " " + time.Now().Format("15.04.05.000")
-		name = stem + ext
-		dest = filepath.Join(trashDir, name)
-		// The timestamped name can be taken too, so count up until one is free.
-		for i := 2; exists(dest); i++ {
-			name = fmt.Sprintf("%s %d%s", stem, i, ext)
-			dest = filepath.Join(trashDir, name)
+	original := filepath.Base(path)
+	ext := filepath.Ext(original)
+	stem := strings.TrimSuffix(original, ext) + " " + time.Now().Format("15.04.05.000")
+	name := original
+	for n := 1; ; n++ {
+		free, err := isFree(filepath.Join(trashDir, name))
+		if err != nil {
+			return Moved{}, fmt.Errorf("cannot check the trash: %w", err)
+		}
+		if free {
+			break
+		}
+		// First add the time, and then count up if even that is taken.
+		if name = stem + ext; n > 1 {
+			name = fmt.Sprintf("%s %d%s", stem, n, ext)
 		}
 	}
+	dest := filepath.Join(trashDir, name)
 
 	if err := os.Rename(path, dest); err != nil {
-		return fmt.Errorf("cannot move to trash: %w", err)
+		return Moved{}, fmt.Errorf("cannot move to trash: %w", err)
 	}
+	moved := RecordMove(path, dest)
 
 	if infoDir != "" {
 		info := fmt.Sprintf("[Trash Info]\nPath=%s\nDeletionDate=%s\n",
 			path, time.Now().Format("2006-01-02T15:04:05"))
-		_ = os.WriteFile(filepath.Join(infoDir, name+".trashinfo"), []byte(info), 0600)
+		moved.trashInfo = filepath.Join(infoDir, name+".trashinfo")
+		_ = os.WriteFile(moved.trashInfo, []byte(info), 0600)
 	}
-	return nil
+	return moved, nil
 }
 
 // Reasons ReadPreview can't show a file, besides ordinary I/O errors.

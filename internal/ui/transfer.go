@@ -100,13 +100,14 @@ type clipboard struct {
 	move  bool
 }
 
-// transferJob is the copy or move in progress.
+// transferJob is the copy, move or undo in progress.
 type transferJob struct {
 	transfer *fs.Transfer
 	status   fs.TransferStatus
 	srcs     []string
 	move     bool
-	start    location // where "v" was pressed
+	start    location  // where it was started
+	undo     *undoStep // what is being undone, or nil
 }
 
 type transferTickMsg struct{}
@@ -115,6 +116,9 @@ func (j *transferJob) progress() string {
 	verb := "copying"
 	if j.move {
 		verb = "moving"
+	}
+	if j.undo != nil {
+		verb = "undoing"
 	}
 	s := fmt.Sprintf("%s %d/%d · %s", verb,
 		min(len(j.status.Results)+1, len(j.srcs)), len(j.srcs), j.status.Current)
@@ -175,7 +179,11 @@ func (m *Model) transferProgress() tea.Cmd {
 	}
 	job := m.job
 	m.job = nil
-	m.finishTransfer(job)
+	if job.undo != nil {
+		m.finishUndo(job)
+	} else {
+		m.finishTransfer(job)
+	}
 	if m.quitAfterJob {
 		return tea.Quit
 	}
@@ -184,10 +192,12 @@ func (m *Model) transferProgress() tea.Cmd {
 
 func (m *Model) finishTransfer(job *transferJob) {
 	var arrived []string
+	var moves []fs.Moved
 	var failed []failure
 	renamed := 0
 	landed := map[string]bool{} // by source
 	for _, r := range job.status.Results {
+		moves = append(moves, r.Moved)
 		if r.Dst != "" {
 			landed[r.Src] = true
 			arrived = append(arrived, filepath.Base(r.Dst))
@@ -232,6 +242,9 @@ func (m *Model) finishTransfer(job *transferJob) {
 	}
 	if job.status.Cancelled {
 		msg = "stopped · " + msg
+	}
+	if m.remember(undoMove, moves...) {
+		msg += " · u undoes"
 	}
 	m.report(msg, failed)
 }
@@ -306,12 +319,14 @@ func (m *Model) deletePrompt(maxName int) string {
 // trash moves m.deleting to the Trash.
 func (m *Model) trash() {
 	var done []string
+	var moves []fs.Moved
 	var failed []failure
 	for _, name := range m.deleting {
-		if err := fs.MoveToTrash(filepath.Join(m.CurrentPath, name)); err != nil {
+		if moved, err := fs.MoveToTrash(filepath.Join(m.CurrentPath, name)); err != nil {
 			failed = append(failed, failure{name, err})
 		} else {
 			done = append(done, name)
+			moves = append(moves, moved)
 		}
 	}
 	idx := m.SelectedIdx
@@ -322,6 +337,9 @@ func (m *Model) trash() {
 	msg := "moved " + describe(done) + " to Trash"
 	if len(done) == 0 {
 		msg = "nothing moved to Trash"
+	}
+	if m.remember(undoTrash, moves...) {
+		msg += " · u undoes"
 	}
 	m.report(msg, failed)
 }

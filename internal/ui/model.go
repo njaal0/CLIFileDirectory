@@ -22,6 +22,7 @@ const (
 	modeHelp
 	modeJump
 	modeFind
+	modeConfirmUndo
 )
 
 // Rows used by everything except the file list: header, two separators,
@@ -65,6 +66,7 @@ type Model struct {
 	clipboard    clipboard
 	job          *transferJob // nil unless something is being copied or moved
 	quitAfterJob bool
+	undo         []undoStep // newest last
 }
 
 func NewModel(startPath string, store *state.Store) *Model {

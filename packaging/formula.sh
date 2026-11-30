@@ -28,6 +28,7 @@ class Navcd < Formula
   url "https://github.com/njaal0/CLIFileDirectory.git",
       tag:      "$tag",
       revision: "$commit"
+  license "MIT"
   head "https://github.com/njaal0/CLIFileDirectory.git", branch: "main"
 
   depends_on "go" => :build

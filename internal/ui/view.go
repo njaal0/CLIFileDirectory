@@ -444,6 +444,12 @@ func (m *Model) viewFooter(width int) string {
 	case modeConfirmDelete:
 		return errorStyle.Render(" "+m.deletePrompt(width/2)) +
 			footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · any other key cancels")
+	case modeConfirmUndo:
+		hint := footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · ")
+		if m.undo[len(m.undo)-1].failed {
+			hint += keyStyle.Render("s") + footerStyle.Render(" skip it · ")
+		}
+		return inputLabelStyle.Render(" "+m.undoPrompt(width)) + hint + footerStyle.Render("any other key cancels")
 	case modeHelp:
 		if m.maxHelpOffset() > 0 {
 			return footerStyle.Render(" ↑↓ scroll · any other key closes help")
@@ -461,6 +467,9 @@ func (m *Model) viewFooter(width int) string {
 	}...)
 	if len(m.marks) == 0 {
 		hints = append(hints, [][2]string{{"c", "copy"}, {"x", "cut"}, {"d", "delete"}}...)
+	}
+	if len(m.undo) > 0 {
+		hints = append(hints, [2]string{"u", "undo"})
 	}
 	hints = append(hints, [][2]string{
 		{"b", "bookmark"}, {"-", "back"}, {"n", "folder"}, {"f", "file"},
@@ -563,6 +572,7 @@ func helpContent(width, rows int) []string {
 			{"c  x", "copy / cut, then go to a folder"},
 			{"v", "paste here (never overwrites)"},
 			{"d", "move to Trash (asks first)"},
+			{"u", "undo move, rename or trash"},
 			{"esc", "stop copying, unselect or clear"},
 		}},
 		{"Quit", [][2]string{

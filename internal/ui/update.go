@@ -66,6 +66,8 @@ func (m *Model) handle(msg tea.Msg) tea.Cmd {
 			m.updateInput(msg)
 		case modeConfirmDelete:
 			m.updateConfirmDelete(msg)
+		case modeConfirmUndo:
+			return m.updateConfirmUndo(msg)
 		case modeHelp:
 			m.updateHelp(msg)
 		case modeJump, modeFind:
@@ -86,7 +88,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 		case "esc":
 			m.cancelTransfer()
 			return nil
-		case "q", "v", "r", "d", "delete":
+		case "q", "v", "r", "d", "delete", "u":
 			m.setInfo("wait for this to finish, or press esc to stop · " + m.job.progress())
 			return nil
 		}
@@ -219,6 +221,9 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 			m.mode = modeConfirmDelete
 		}
 
+	case "u":
+		m.startUndo()
+
 	case "o":
 		m.openExternal(m.selectedPath())
 
@@ -315,7 +320,11 @@ func (m *Model) submitInput() {
 		done = "created file " + name
 	case modeRename:
 		e, _ := m.selected()
-		err = fs.RenameEntry(filepath.Join(m.CurrentPath, e.Name), target)
+		old := filepath.Join(m.CurrentPath, e.Name)
+		err = fs.RenameEntry(old, target)
+		if err == nil && old != target {
+			m.remember(undoRename, fs.RecordMove(old, target))
+		}
 		done = fmt.Sprintf("renamed %s → %s", e.Name, name)
 		if err == nil && m.marks[e.Name] {
 			m.mark(name) // keep it selected; the old name is dropped on reload

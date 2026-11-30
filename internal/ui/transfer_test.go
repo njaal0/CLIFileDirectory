@@ -67,7 +67,7 @@ func TestSelectAndMove(t *testing.T) {
 		there(dir, "file00.txt") || !there(dir, "file02.txt") {
 		t.Error("wrong files moved")
 	}
-	if len(m.clipboard.paths) != 0 || selectedName(m) != "file00.txt" || m.message != "moved 2 items" {
+	if len(m.clipboard.paths) != 0 || selectedName(m) != "file00.txt" || m.message != "moved 2 items · u undoes" {
 		t.Errorf("clipboard %v, cursor on %s, msg %q", m.clipboard, selectedName(m), m.message)
 	}
 }

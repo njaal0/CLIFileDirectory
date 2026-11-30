@@ -87,6 +87,7 @@ Trykk `?` i programmet for full oversikt.
 | `c` / `x` | Kopier / klipp ut det som er markert (eller der markøren står) |
 | `v` | Lim inn i mappen du står i |
 | `d` | Flytt til papirkurven (spør først) |
+| `u` | Angre flytting, nytt navn eller sletting (spør først) |
 | `Esc` | Stopp kopiering, ellers fjern markering, filter eller utklipp |
 | `o` / `Enter` på fil | Åpne med standardprogram |
 | `y` | Kopier stien til utklippstavlen |
@@ -109,6 +110,15 @@ Marker det du vil ha med, trykk `c` eller `x`, gå til en annen mappe og trykk `
 - **Kopieringen skjer i bakgrunnen.** Du kan bla videre imens. `Esc` stopper og fjerner det som er halvferdig, mens det som allerede er ferdig, blir værende.
 - **Flytting mellom disker:** Originalen slettes først når alt i filen eller mappen er kopiert, og bare hvis den ikke er endret underveis.
 
+### Angre
+
+`u` angrer den siste flyttingen, navneendringen eller slettingen til papirkurven. Trykk flere ganger for å gå lenger tilbake. Appen viser hva som skal angres, og spør først.
+
+- **Ingenting overskrives.** Er den opprinnelige plassen opptatt, blir filen liggende der den er, så du kan rydde plass og prøve igjen. Hvis noe ikke kan angres, kan du hoppe over det med `s`.
+- **Det må være den samme filen.** Har noe annet tatt plassen dens, blir det ikke flyttet. Det gjelder også hvis et program har lagret filen på nytt ved å bytte den ut.
+- **Kopier og nye filer** kan ikke angres med `u`. Slett dem med `d` i stedet.
+- **Du kan bare angre til du lukker appen.** Etter det må slettede filer hentes fra papirkurven.
+
 ---
 
 ## Utvikling
@@ -119,3 +129,7 @@ make build  # bygg til ./bin/navcd
 ```
 
 Se [RELEASING.md](RELEASING.md) for hvordan du lager en ny versjon.
+
+## Lisens
+
+[MIT](LICENSE)

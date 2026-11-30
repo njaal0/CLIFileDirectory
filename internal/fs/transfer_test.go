@@ -198,7 +198,7 @@ func TestMoveBetweenDisksKeepsWhatItDidNotCopy(t *testing.T) {
 	d := filepath.Join(src, "d")
 	info, _ := os.Lstat(d)
 	c := copier{t: &Transfer{}}
-	if _, err := c.copyInto(d, dst, info); err != nil {
+	if _, err := c.copyInto(transferItem{src: d, dir: dst, name: "d"}, info); err != nil {
 		t.Fatal(err)
 	}
 	// Both of these happen after copying, but before the originals are removed.

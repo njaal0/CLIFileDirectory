@@ -167,7 +167,7 @@ func TestMoveToTrashKeepsFolderContents(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(dir, "inner"), "x")
-	if err := MoveToTrash(dir); err != nil {
+	if _, err := MoveToTrash(dir); err != nil {
 		t.Fatal(err)
 	}
 	if exists(dir) || read(t, filepath.Join(trash, "folder", "inner")) != "x" {
@@ -181,7 +181,7 @@ func TestMoveToTrashNeverOverwrites(t *testing.T) {
 	const n = 50 // fast enough that several land in the same millisecond
 	for i := 0; i < n; i++ {
 		write(t, path, strings.Repeat("x", i))
-		if err := MoveToTrash(path); err != nil {
+		if _, err := MoveToTrash(path); err != nil {
 			t.Fatal(err)
 		}
 	}

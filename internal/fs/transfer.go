@@ -24,6 +24,25 @@ type TransferResult struct {
 	// Err can be set together with Dst: the item arrived, but its original
 	// couldn't be completely removed.
 	Err error
+	// Moved can undo a move. It isn't set for copies, or if part of the
+	// original is still there.
+	Moved Moved
+}
+
+// transferItem is something to be copied or moved into dir.
+type transferItem struct {
+	src, dir, name string
+	// restore is set when putting something back. Then it has to get exactly
+	// this name, rather than a numbered one if the name is taken.
+	restore *Moved
+}
+
+// dst returns where to put the item on the nth attempt.
+func (it transferItem) dst(n int, isDir bool) (string, error) {
+	if n > 1 && it.restore != nil {
+		return "", fmt.Errorf("%q already exists", it.name)
+	}
+	return filepath.Join(it.dir, numbered(it.name, n, isDir)), nil
 }
 
 // TransferStatus describes how far a transfer has come.
@@ -49,8 +68,12 @@ type Transfer struct {
 
 // StartTransfer starts copying (or moving) srcs into dstDir.
 func StartTransfer(srcs []string, dstDir string, move bool) *Transfer {
+	items := make([]transferItem, len(srcs))
+	for i, src := range srcs {
+		items[i] = transferItem{src: src, dir: dstDir, name: filepath.Base(src)}
+	}
 	t := &Transfer{}
-	go t.run(srcs, dstDir, move)
+	go t.run(items, move)
 	return t
 }
 
@@ -67,24 +90,31 @@ func (t *Transfer) Status() TransferStatus {
 	return s
 }
 
-func (t *Transfer) run(srcs []string, dstDir string, move bool) {
+func (t *Transfer) run(items []transferItem, move bool) {
 	cancelled := false
-	for _, src := range srcs {
+	for _, it := range items {
 		if t.cancelled.Load() {
 			cancelled = true
 			break
 		}
 		t.mu.Lock()
-		t.status.Current = filepath.Base(src)
+		t.status.Current = it.name
 		t.mu.Unlock()
 
-		dst, err := t.transfer(src, dstDir, move)
+		dst, err := t.transfer(it, move)
 		if errors.Is(err, errCancelled) {
 			cancelled = true
 			break
 		}
+		result := TransferResult{Src: it.src, Dst: dst, Err: err}
+		if move && err == nil {
+			result.Moved = RecordMove(it.src, dst)
+			if it.restore != nil && it.restore.trashInfo != "" {
+				_ = os.Remove(it.restore.trashInfo) // it's no longer in the Trash
+			}
+		}
 		t.mu.Lock()
-		t.status.Results = append(t.status.Results, TransferResult{src, dst, err})
+		t.status.Results = append(t.status.Results, result)
 		t.mu.Unlock()
 	}
 	t.mu.Lock()
@@ -92,13 +122,18 @@ func (t *Transfer) run(srcs []string, dstDir string, move bool) {
 	t.mu.Unlock()
 }
 
-func (t *Transfer) transfer(src, dstDir string, move bool) (string, error) {
-	info, err := os.Lstat(src)
+func (t *Transfer) transfer(it transferItem, move bool) (string, error) {
+	info, err := os.Lstat(it.src)
 	if err != nil {
 		return "", err
 	}
+	if it.restore != nil {
+		if err := it.restore.checkRestore(info); err != nil {
+			return "", err
+		}
+	}
 	if info.IsDir() {
-		inside, err := isInside(info, dstDir)
+		inside, err := isInside(info, it.dir)
 		if err != nil {
 			return "", err
 		}
@@ -107,14 +142,16 @@ func (t *Transfer) transfer(src, dstDir string, move bool) (string, error) {
 		}
 	}
 	if move {
-		same, err := sameDir(filepath.Dir(src), dstDir)
-		if err != nil {
-			return "", err
+		if it.restore == nil {
+			same, err := sameDir(filepath.Dir(it.src), it.dir)
+			if err != nil {
+				return "", err
+			}
+			if same {
+				return "", errors.New("already in this folder")
+			}
 		}
-		if same {
-			return "", errors.New("already in this folder")
-		}
-		dst, err := moveByRename(src, dstDir, info)
+		dst, err := moveByRename(it, info)
 		if !errors.Is(err, syscall.EXDEV) {
 			return dst, err
 		}
@@ -122,7 +159,7 @@ func (t *Transfer) transfer(src, dstDir string, move bool) (string, error) {
 	}
 
 	c := copier{t: t}
-	dst, err := c.copyInto(src, dstDir, info)
+	dst, err := c.copyInto(it, info)
 	if err != nil {
 		return "", err
 	}
@@ -132,13 +169,29 @@ func (t *Transfer) transfer(src, dstDir string, move bool) (string, error) {
 	return dst, nil
 }
 
-func moveByRename(src, dstDir string, info os.FileInfo) (string, error) {
+func moveByRename(it transferItem, info os.FileInfo) (string, error) {
 	for n := 1; ; n++ {
-		dst := filepath.Join(dstDir, numbered(filepath.Base(src), n, info.IsDir()))
-		if exists(dst) {
+		dst, err := it.dst(n, info.IsDir())
+		if err != nil {
+			return "", err
+		}
+		// Undoing a rename can be a change of case only, which nameTaken
+		// handles. Other moves are always to another folder.
+		var taken bool
+		if it.restore != nil {
+			taken, err = nameTaken(it.src, dst)
+		} else {
+			var free bool
+			free, err = isFree(dst)
+			taken = !free
+		}
+		if err != nil {
+			return "", err
+		}
+		if taken {
 			continue
 		}
-		if err := rename(src, dst); err != nil {
+		if err := rename(it.src, dst); err != nil {
 			return "", err
 		}
 		return dst, nil
@@ -203,12 +256,15 @@ type copiedEntry struct {
 	info     os.FileInfo // of src, from before it was copied
 }
 
-// copyInto copies src into dstDir under the first free name. If anything goes
+// copyInto copies the item to the first free name. If anything goes
 // wrong, the incomplete copy is removed.
-func (c *copier) copyInto(src, dstDir string, info os.FileInfo) (string, error) {
+func (c *copier) copyInto(it transferItem, info os.FileInfo) (string, error) {
 	for n := 1; ; n++ {
-		dst := filepath.Join(dstDir, numbered(filepath.Base(src), n, info.IsDir()))
-		created, err := c.copy(src, dst, info)
+		dst, err := it.dst(n, info.IsDir())
+		if err != nil {
+			return "", err
+		}
+		created, err := c.copy(it.src, dst, info)
 		if !created && os.IsExist(err) {
 			continue
 		}
