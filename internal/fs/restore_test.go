@@ -185,3 +185,73 @@ func TestCopiesCannotBeRestored(t *testing.T) {
 		t.Error("a copy was recorded as a move")
 	}
 }
+
+func TestRestoreRecognizesReusedInodes(t *testing.T) {
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "from"), filepath.Join(dir, "to")
+	for i := 0; i < 20; i++ {
+		write(t, to, "moved")
+		m := RecordMove(from, to)
+		if !m.Matches() {
+			t.Fatal("the file doesn't match itself")
+		}
+		os.Remove(to)
+		write(t, to, "unrelated")
+		if info, _ := os.Lstat(to); !os.SameFile(m.info, info) {
+			os.Remove(to)
+			continue // it got another inode number
+		}
+		if m.Matches() {
+			t.Fatal("a new file with a reused inode number was taken for the old one")
+		}
+		if r := restore(t, m); r[0].Err == nil || exists(from) {
+			t.Error("moved an unrelated file")
+		}
+		if !m.Updated().Matches() {
+			t.Error("the updated record doesn't match")
+		}
+		return
+	}
+	t.Skip("this filesystem doesn't reuse inode numbers")
+}
+
+func TestRestoreChecksIdentity(t *testing.T) {
+	// The same check, on filesystems that don't reuse inode numbers.
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "from"), filepath.Join(dir, "to")
+	write(t, to, "x")
+	m := RecordMove(from, to)
+	m.id += "another file"
+	if m.Matches() {
+		t.Error("the identity wasn't checked")
+	}
+	if r := restore(t, m); r[0].Err == nil || exists(from) {
+		t.Error("moved another file")
+	}
+}
+
+func TestIdentityIsStable(t *testing.T) {
+	// Renaming and editing a file, or filling a folder, doesn't make it another.
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "sub", "b")
+	tree(t, dir, "a", "sub/x", "folder/x")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink("missing", link); err != nil {
+		t.Skip("symlinks not supported:", err)
+	}
+
+	file, folder := identity(a), identity(filepath.Join(dir, "folder"))
+	if runtime.GOOS == "linux" {
+		if file == "" || identity(link) == "" || identity(link) == file {
+			t.Errorf("identities: file %q, link %q", file, identity(link))
+		}
+		t.Log("identity:", file)
+	}
+	os.Rename(a, b)
+	write(t, b, "edited")
+	write(t, filepath.Join(dir, "folder", "new"), "")
+	os.Rename(filepath.Join(dir, "folder"), filepath.Join(dir, "sub", "folder"))
+	if identity(b) != file || identity(filepath.Join(dir, "sub", "folder")) != folder {
+		t.Error("the identity changed")
+	}
+}

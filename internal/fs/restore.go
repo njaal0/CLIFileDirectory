@@ -12,7 +12,8 @@ import (
 type Moved struct {
 	From, To string
 
-	info      os.FileInfo // to recognize it later
+	info      os.FileInfo // to recognize it later, together with id
+	id        string      // see identity
 	trashInfo string      // file describing it in the Trash, if there is one
 }
 
@@ -25,26 +26,29 @@ func RecordMove(from, to string) Moved {
 	if err != nil {
 		return Moved{}
 	}
-	return Moved{From: from, To: to, info: info}
+	return Moved{From: from, To: to, info: info, id: identity(to)}
 }
 
 // Matches reports whether what was moved is still there.
 func (m Moved) Matches() bool {
 	info, err := os.Lstat(m.To)
-	return err == nil && m.OK() && sameItem(m.info, info)
+	return err == nil && m.OK() && m.isSame(info)
+}
+
+// isSame reports whether info, which is what's at m.To now, is what was moved.
+func (m Moved) isSame(info os.FileInfo) bool {
+	return os.SameFile(m.info, info) &&
+		m.info.Mode().Type() == info.Mode().Type() &&
+		m.id == identity(m.To)
 }
 
 // Updated returns m for what's there now. It's for files the user has just
 // edited, as many editors save by replacing the file with a new one.
 func (m Moved) Updated() Moved {
 	if info, err := os.Lstat(m.To); err == nil {
-		m.info = info
+		m.info, m.id = info, identity(m.To)
 	}
 	return m
-}
-
-func sameItem(a, b os.FileInfo) bool {
-	return os.SameFile(a, b) && a.Mode().Type() == b.Mode().Type()
 }
 
 // StartRestore moves items back in the background. Each one goes back to
@@ -64,7 +68,7 @@ func StartRestore(moves []Moved) *Transfer {
 
 // checkRestore checks that info, which is what's there now, is what was moved.
 func (m Moved) checkRestore(info os.FileInfo) error {
-	if !sameItem(m.info, info) {
+	if !m.isSame(info) {
 		return errors.New("something else has taken its place")
 	}
 	if _, err := os.Stat(filepath.Dir(m.From)); err != nil {

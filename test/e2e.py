@@ -22,6 +22,7 @@ import sys
 import tempfile
 import termios
 import time
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,12 +35,41 @@ APP = b"cd & quit"  # shown at the bottom of the app
 failures = []
 
 
+section = ""
+
+
+def start(name):
+    global section
+    section = name
+    print(name, flush=True)
+
+
 def check(what, ok, details=""):
-    print(("  ok    " if ok else "  FAIL  ") + what)
+    print(("  ok    " if ok else "  FAIL  ") + what, flush=True)
     if not ok:
         failures.append(what)
-        if details:
-            print("        " + str(details)[-1500:])
+        if isinstance(details, bytes):
+            details = details.decode(errors="replace")
+        # Leave out colors and cursor movements, which make it unreadable.
+        details = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\\\)", "", str(details))
+        details = "".join(c for c in details if c == "\n" or c.isprintable())[-1500:]
+        print("        " + details)
+        annotate(f"{section}: {what}", details)
+
+
+def annotate(title, details):
+    """Shows a failure on the summary page in GitHub Actions."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        text = f"{title}\n{details}".replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=e2e::{text}", flush=True)
+
+
+def attempt(test, *args):
+    """Runs a test. If it crashes, the others are still run."""
+    try:
+        test(*args)
+    except Exception:
+        check(f"{test.__name__} crashed", False, traceback.format_exc())
 
 
 def base_env(home, shell, path=PATH, **extra):
@@ -146,7 +176,7 @@ def config_file(home, shell):
 
 
 def test_install(tmp, dist, shells):
-    print("install.sh")
+    start("install.sh")
     for name, path in shells.items():
         home = tmp / f"install-{name}"
         home.mkdir()
@@ -173,7 +203,7 @@ def start_shell(name, path, home, program_dir):
 
 
 def test_first_run(tmp, program, name, path):
-    print(f"first run in {name}")
+    start(f"first run in {name}")
     home = tmp / f"first-{name}"
     (home / "folder").mkdir(parents=True)
     config = config_file(home, name)
@@ -235,7 +265,7 @@ def open_app(home, folder, program, background="0000/0000/0000", **extra):
 
 
 def test_theme(tmp, program):
-    print("theme")
+    start("theme")
     home = tmp / "theme"
     home.mkdir()
     (home / "file").touch()
@@ -256,7 +286,7 @@ def test_theme(tmp, program):
 
 
 def test_trash(tmp, program):
-    print("trash, with trash-cli")
+    start("trash, with trash-cli")
     home = tmp / "trash"
     work = home / "work"
     work.mkdir(parents=True)
@@ -276,7 +306,7 @@ def test_trash(tmp, program):
 
 
 def test_clipboard(tmp, program):
-    print("clipboard, with xclip")
+    start("clipboard, with xclip")
     home = tmp / "clipboard"
     home.mkdir()
     (home / "blåbær.txt").touch()
@@ -308,19 +338,19 @@ def main():
 
     tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="navcd-e2e-")))
     try:
-        test_install(tmp, dist, shells)
+        attempt(test_install, tmp, dist, shells)
         program = tmp / "install-bash/.local/bin/navcd"
         if not program.exists():
             sys.exit("install.sh failed, so there's nothing more to test")
         for name, path in shells.items():
-            test_first_run(tmp, program, name, path)
-        test_theme(tmp, program)
+            attempt(test_first_run, tmp, program, name, path)
+        attempt(test_theme, tmp, program)
         if not MAC and shutil.which("trash-restore", path=PATH):
-            test_trash(tmp, program)
+            attempt(test_trash, tmp, program)
         else:
             print("skipping trash: needs Linux and trash-cli")
         if not MAC and os.environ.get("DISPLAY") and shutil.which("xclip", path=PATH):
-            test_clipboard(tmp, program)
+            attempt(test_clipboard, tmp, program)
         else:
             print("skipping clipboard: needs Linux, a display and xclip")
     finally:
