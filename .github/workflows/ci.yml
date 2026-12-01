@@ -28,3 +28,38 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
       - run: go vet ./...
       - run: go test -race ./...
+
+  # Builds the same archives as a release, and uses them like a Linux user would.
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install what the tests use
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh fish trash-cli xclip xvfb qemu-user
+      - name: Test moving between two filesystems
+        run: |
+          sudo mkdir /mnt/navcd
+          sudo mount -t tmpfs -o size=64m tmpfs /mnt/navcd
+          sudo chown "$USER" /mnt/navcd
+          NAVCD_TEST_DISK=/mnt/navcd go test -count=1 -run TestRealDisks -v ./internal/fs
+      - name: Build the release archives, without publishing
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.3
+          args: release --snapshot --clean
+      - name: Run the 32-bit ARM version on an emulated first Raspberry Pi
+        run: |
+          mkdir "$RUNNER_TEMP/arm"
+          tar -xzf dist/navcd_linux_armv6.tar.gz -C "$RUNNER_TEMP/arm" navcd
+          qemu-arm -cpu arm1176 "$RUNNER_TEMP/arm/navcd" --version
+      - name: Install and use it in real terminals
+        run: xvfb-run -a python3 test/e2e.py dist --require bash,zsh,fish,trash-list,trash-restore,xclip

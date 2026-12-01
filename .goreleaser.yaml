@@ -7,7 +7,11 @@ builds:
     binary: navcd
     env: [CGO_ENABLED=0]
     goos: [darwin, linux]
-    goarch: [amd64, arm64]
+    goarch: [amd64, arm64, arm]
+    goarm: ["6"] # also runs on newer 32-bit systems
+    ignore:
+      - goos: darwin
+        goarch: arm
     flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Version }}"]
     mod_timestamp: "{{ .CommitTimestamp }}"
@@ -15,7 +19,7 @@ builds:
 archives:
   # install.sh depends on these names. They have no version number, so that
   # /releases/latest/download/<name> always works.
-  - name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+  - name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
     formats: [tar.gz]
 
 checksum:

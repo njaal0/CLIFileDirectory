@@ -3,12 +3,9 @@ package ui
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 
-	"github.com/aymanbagabas/go-osc52/v2"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
 	"github.com/njaal0/CLIFileDirectory/internal/state"
@@ -42,6 +39,12 @@ func (m *Model) handle(msg tea.Msg) tea.Cmd {
 
 	case deleteCountMsg:
 		m.deleteCounted(msg)
+
+	case copiedMsg:
+		m.copied(msg)
+
+	case openFailedMsg:
+		m.setError(fmt.Errorf("can't open %s: %w", msg.name, msg.err))
 
 	case editorDoneMsg:
 		m.editorDone(msg)
@@ -151,7 +154,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 		if e.IsDir {
 			m.navigate(filepath.Join(m.CurrentPath, e.Name), "")
 		} else if msg.String() == "enter" {
-			m.openExternal(m.selectedPath())
+			return m.openExternal(m.selectedPath())
 		}
 
 	case "left", "h", "backspace":
@@ -235,15 +238,10 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 		return m.edit()
 
 	case "o":
-		m.openExternal(m.selectedPath())
+		return m.openExternal(m.selectedPath())
 
 	case "y":
-		p := m.selectedPath()
-		if err := copyToClipboard(p); err != nil {
-			m.setError(err)
-		} else {
-			m.setInfo("copied " + tildify(p))
-		}
+		return copyPath(m.selectedPath())
 	}
 	return nil
 }
@@ -358,36 +356,6 @@ func (m *Model) updateConfirmDelete(msg tea.KeyMsg) {
 		return
 	}
 	m.trash()
-}
-
-// openExternal opens a file or folder with the system's default application.
-func (m *Model) openExternal(path string) {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", path)
-	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", "", path)
-	default:
-		cmd = exec.Command("xdg-open", path)
-	}
-	if err := cmd.Start(); err != nil {
-		m.setError(fmt.Errorf("cannot open: %w", err))
-		return
-	}
-	go cmd.Wait() //nolint:errcheck // reap the child; result doesn't matter
-	m.setInfo("opened " + filepath.Base(path))
-}
-
-func copyToClipboard(s string) error {
-	if runtime.GOOS == "darwin" {
-		cmd := exec.Command("pbcopy")
-		cmd.Stdin = strings.NewReader(s)
-		return cmd.Run()
-	}
-	// OSC 52 asks the terminal itself to set the clipboard; works over SSH too.
-	_, err := osc52.New(s).WriteTo(os.Stderr)
-	return err
 }
 
 func tildify(p string) string {

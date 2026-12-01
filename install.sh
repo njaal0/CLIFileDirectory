@@ -51,6 +51,7 @@ find_archive() {
     case $(uname -m) in
         x86_64 | amd64) arch=amd64 ;;
         arm64 | aarch64) arch=arm64 ;;
+        armv6* | armv7* | armv8l) arch=armv6 ;; # 32-bit, such as older Raspberry Pis
         *) return 1 ;;
     esac
     archive=navcd_${os}_${arch}.tar.gz

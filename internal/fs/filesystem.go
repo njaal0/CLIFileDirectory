@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -191,66 +190,6 @@ func nameTaken(oldPath, newPath string) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-// MoveToTrash moves a file or directory to the user's trash instead of
-// deleting it permanently. The result can be used to restore it. macOS doesn't
-// let most programs list the Trash, so it can't be found by searching.
-func MoveToTrash(path string) (Moved, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return Moved{}, err
-	}
-
-	var trashDir, infoDir string
-	if runtime.GOOS == "darwin" {
-		trashDir = filepath.Join(home, ".Trash")
-	} else {
-		base := os.Getenv("XDG_DATA_HOME")
-		if base == "" {
-			base = filepath.Join(home, ".local", "share")
-		}
-		trashDir = filepath.Join(base, "Trash", "files")
-		infoDir = filepath.Join(base, "Trash", "info")
-		if err := os.MkdirAll(infoDir, 0700); err != nil {
-			return Moved{}, err
-		}
-	}
-	if err := os.MkdirAll(trashDir, 0700); err != nil {
-		return Moved{}, err
-	}
-
-	original := filepath.Base(path)
-	ext := filepath.Ext(original)
-	stem := strings.TrimSuffix(original, ext) + " " + time.Now().Format("15.04.05.000")
-	name := original
-	for n := 1; ; n++ {
-		free, err := isFree(filepath.Join(trashDir, name))
-		if err != nil {
-			return Moved{}, fmt.Errorf("cannot check the trash: %w", err)
-		}
-		if free {
-			break
-		}
-		// First add the time, and then count up if even that is taken.
-		if name = stem + ext; n > 1 {
-			name = fmt.Sprintf("%s %d%s", stem, n, ext)
-		}
-	}
-	dest := filepath.Join(trashDir, name)
-
-	if err := os.Rename(path, dest); err != nil {
-		return Moved{}, fmt.Errorf("cannot move to trash: %w", err)
-	}
-	moved := RecordMove(path, dest)
-
-	if infoDir != "" {
-		info := fmt.Sprintf("[Trash Info]\nPath=%s\nDeletionDate=%s\n",
-			path, time.Now().Format("2006-01-02T15:04:05"))
-		moved.trashInfo = filepath.Join(infoDir, name+".trashinfo")
-		_ = os.WriteFile(moved.trashInfo, []byte(info), 0600)
-	}
-	return moved, nil
 }
 
 // Reasons ReadPreview can't show a file, besides ordinary I/O errors.

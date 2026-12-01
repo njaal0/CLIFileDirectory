@@ -101,3 +101,15 @@ func TestFindSkipsMacLibraryOnlyFromAbove(t *testing.T) {
 		t.Errorf("from inside Library: %v", got)
 	}
 }
+
+func TestSkipPaths(t *testing.T) {
+	if s := skipPaths("linux", "/home/me"); !s["/proc"] || !s["/sys"] || s["/home/me/Library"] {
+		t.Errorf("linux: %v", s)
+	}
+	if s := skipPaths("darwin", "/Users/me"); !s["/Users/me/Library"] || s["/proc"] {
+		t.Errorf("darwin: %v", s)
+	}
+	if s := skipPaths("darwin", ""); s["Library"] {
+		t.Error("skips a relative Library when there's no home folder")
+	}
+}

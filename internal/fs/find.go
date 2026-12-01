@@ -17,6 +17,19 @@ var skipContents = map[string]bool{
 	".cache": true, ".Trash": true,
 }
 
+// skipPaths returns folders that are only searched when starting inside them.
+func skipPaths(goos, home string) map[string]bool {
+	switch goos {
+	case "darwin":
+		// Slow, and macOS asks for access to other apps' data.
+		return map[string]bool{filepath.Join(home, "Library"): home != ""}
+	case "linux":
+		// Not real files. There are enough of them to crowd out the rest.
+		return map[string]bool{"/proc": true, "/sys": true}
+	}
+	return nil
+}
+
 // Found is one search result, with its path relative to the search root.
 type Found struct {
 	Rel   string
@@ -69,12 +82,8 @@ func (f *Finder) walk(root string, showHidden bool, limit int) {
 		f.mu.Unlock()
 	}()
 
-	// Searching ~/Library from above is slow and makes macOS ask for access
-	// to other apps' data. Starting inside it still works.
-	library := ""
-	if home, err := os.UserHomeDir(); err == nil && runtime.GOOS == "darwin" {
-		library = filepath.Join(home, "Library")
-	}
+	home, _ := os.UserHomeDir()
+	skip := skipPaths(runtime.GOOS, home)
 
 	count := 0
 	queue := []string{""}
@@ -104,7 +113,7 @@ func (f *Finder) walk(root string, showHidden bool, limit int) {
 			count++
 			rel := filepath.Join(dir, name)
 			batch = append(batch, Found{Rel: rel, IsDir: e.IsDir()})
-			if e.IsDir() && !skipContents[name] && filepath.Join(root, rel) != library {
+			if e.IsDir() && !skipContents[name] && !skip[filepath.Join(root, rel)] {
 				queue = append(queue, rel)
 			}
 		}

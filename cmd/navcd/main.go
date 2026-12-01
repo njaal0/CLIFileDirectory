@@ -30,6 +30,10 @@ Options:
   --version                  Print the version
   --help                     Show this help
 
+Environment:
+  VISUAL, EDITOR             The editor that e opens
+  NAVCD_THEME                light or dark, if the colors don't suit your terminal
+
 Inside the browser press ? for all keybindings.
 `
 
@@ -103,6 +107,8 @@ func runBrowser(store *state.Store, args []string) int {
 		fmt.Fprintln(os.Stderr, "→", tildify(path))
 		return arrive(store, path, cwd, direct, ready)
 	}
+
+	ui.DetectTheme()
 
 	// The UI draws on stderr so stdout carries only the final path, which the
 	// navcd shell function captures.

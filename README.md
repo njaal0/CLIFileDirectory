@@ -115,6 +115,20 @@ export EDITOR="code --wait"   # VS Code
 
 Med `--wait` venter `navcd` til du lukker filen i VS Code.
 
+### Farger
+
+Appen tilpasser seg lys eller mørk bakgrunn. Blir det feil, f.eks. i `tmux`, kan du velge selv i shell-configen din. Dette er for zsh og bash:
+
+```shell
+export NAVCD_THEME=light   # eller dark
+```
+
+### Linux
+
+- **Papirkurv:** Appen følger [FreeDesktop-standarden](https://specifications.freedesktop.org/trash/latest), så du kan gjenopprette filer fra filbehandleren eller med f.eks. `trash-cli`. Filer på andre disker enn papirkurven kan ikke slettes fra appen. De blir liggende, og du får en feilmelding.
+- **Utklippstavle:** For `y` bør du ha `wl-clipboard` (Wayland), eller `xclip` eller `xsel` (X11). Ellers, og over SSH, ber appen terminalen om å kopiere. Ikke alle terminaler støtter det.
+- **Åpne filer:** `o` bruker `xdg-open`, som ligger i pakken `xdg-utils`.
+
 ### Kopiere og flytte
 
 Marker det du vil ha med, trykk `c` eller `x`, gå til en annen mappe og trykk `v`. Uten markering gjelder det filen eller mappen markøren står på.
@@ -140,6 +154,8 @@ Marker det du vil ha med, trykk `c` eller `x`, gå til en annen mappe og trykk `
 make test   # kjør tester
 make build  # bygg til ./bin/navcd
 ```
+
+CI kjører også `test/e2e.py`. Det installerer en ferdig pakke med `install.sh` og prøver appen i ekte terminaler.
 
 Se [RELEASING.md](RELEASING.md) for hvordan du lager en ny versjon.
 

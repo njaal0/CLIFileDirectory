@@ -4,9 +4,19 @@ package fs
 
 import (
 	"bytes"
+	"runtime"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
+
+// keepXattr reports whether an extended attribute belongs to the file itself.
+// On Linux, only those starting with "user." do. The system uses the others for
+// access control. SELinux labels, for instance, depend on where a file is, and
+// a copy with the wrong one can be unreadable to the programs that need it.
+func keepXattr(goos, name string) bool {
+	return goos != "linux" || strings.HasPrefix(name, "user.")
+}
 
 // copyXattrs copies extended attributes as far as possible. Some are
 // protected by the system and can't be set.
@@ -20,7 +30,7 @@ func copyXattrs(src, dst string) {
 		return
 	}
 	for _, name := range bytes.Split(names[:size], []byte{0}) {
-		if len(name) == 0 {
+		if len(name) == 0 || !keepXattr(runtime.GOOS, string(name)) {
 			continue
 		}
 		size, err := unix.Lgetxattr(src, string(name), nil)
