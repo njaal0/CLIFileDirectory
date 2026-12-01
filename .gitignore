@@ -2,3 +2,6 @@
 /dist/
 .DS_Store
 __pycache__/
+
+# Editor settings
+/.idea/

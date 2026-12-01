@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,8 +11,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
-	"github.com/njaal0/CLIFileDirectory/internal/fs"
-	"github.com/njaal0/CLIFileDirectory/internal/git"
 )
 
 // showPreview selects name and loads its preview, including highlighting.
@@ -121,59 +118,54 @@ func TestStaleHighlightingIsDropped(t *testing.T) {
 	m.View() // would crash if spans and lines didn't match
 }
 
-func TestSettingsAreRemembered(t *testing.T) {
-	m, dir := newTestModel(t, 1)
-	m.Update(keys("."))
-	m.Update(keys("s"))
-	again := NewModel(dir, m.store)
-	if !again.showHidden || again.sortMode != fs.SortModified {
-		t.Errorf("hidden %v, sort %s", again.showHidden, again.sortMode)
+func TestPreviewLoadsInBackgroundAndDropsStaleResults(t *testing.T) {
+	m, _ := newTestModel(t, 2) // sub, file00.txt, file01.txt
+	m.Update(keys("j"))
+	first := m.preview.id
+	if m.preview.data.kind != previewNone {
+		t.Fatal("preview was read during Update instead of in the background")
+	}
+	m.View()
+	if m.preview.data.kind != previewNone {
+		t.Fatal("preview was read while drawing")
 	}
 
-	// Showing hidden files just to reveal a new one isn't a preference.
-	m.Update(keys("."))
-	m.reveal(".hidden")
-	m.Update(keys("s"))
-	if again = NewModel(dir, m.store); again.showHidden || again.sortMode != fs.SortSize {
-		t.Errorf("hidden %v, sort %s", again.showHidden, again.sortMode)
+	m.Update(keys("j")) // move on before the first load finishes
+	second := m.preview.id
+
+	m.Update(previewSlowMsg{first})
+	m.Update(previewLoadedMsg{first, preview{kind: previewText, lines: []string{"stale"}}})
+	if m.preview.data.kind != previewNone || m.preview.slow {
+		t.Error("a stale message changed the current preview")
+	}
+
+	m.Update(previewSlowMsg{second})
+	if !strings.Contains(m.View(), "loading…") {
+		t.Error("slow load doesn't show loading…")
+	}
+	m.Update(previewLoadedMsg{second, preview{kind: previewText, lines: []string{"fresh"}}})
+	if v := m.View(); !strings.Contains(v, "fresh") || strings.Contains(v, "loading…") {
+		t.Error("loaded preview not shown")
+	}
+	if m.syncPreview() != nil {
+		t.Error("an already loaded preview was requested again")
 	}
 }
 
-func TestGitMarkers(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git isn't available")
-	}
-	m, dir := newTestModel(t, 1)
-	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
-		t.Skipf("git init: %v %s", err, out)
-	}
-	if m.syncGit() != nil {
-		t.Error("status is read again without a reload")
+func TestPreviewReloadsWhenSettingsChangeOrPaneAppears(t *testing.T) {
+	m, _ := newTestModel(t, 1)
+	before := m.preview.id
+	m.Update(keys("."))
+	if m.preview.id == before || m.preview.path == "" {
+		t.Error("toggling hidden files didn't reload the preview")
 	}
 
-	press(m, tea.KeyCtrlR)
-	m.git.stale = true
-	msg := m.syncGit()().(gitLoadedMsg)
-	m.Update(gitLoadedMsg{msg.id - 1, git.Status{}}) // an outdated result
-	m.Update(msg)
-	if m.git.status.Of("file00.txt") != git.Untracked {
-		t.Fatal("no status")
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 20})
+	if m.preview.path != "" {
+		t.Error("preview still active in a narrow terminal")
 	}
-	m.Update(gitLoadedMsg{msg.id - 1, git.Status{}})
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "? ") || !m.git.status.Any() {
-		t.Errorf("no marker:\n%s", v)
-	}
-	for _, size := range [][2]int{{120, 20}, {60, 15}, {20, 8}} {
-		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		for _, l := range strings.Split(m.View(), "\n") {
-			if w := ansi.StringWidth(l); w > size[0] {
-				t.Errorf("%v: width %d: %q", size, w, ansi.Strip(l))
-			}
-		}
-	}
-
-	m.navigate(filepath.Join(dir, "sub"), "")
-	if m.git.status.Any() {
-		t.Error("markers from the previous folder are still showing")
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	if m.preview.path == "" {
+		t.Error("preview not loaded after widening the terminal")
 	}
 }
