@@ -442,8 +442,8 @@ func (m *Model) viewFooter(width int) string {
 	case modeRename:
 		return prompt("Rename to:", "↵ rename · esc cancel")
 	case modeConfirmDelete:
-		return errorStyle.Render(" "+m.deletePrompt(width/2)) +
-			footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · any other key cancels")
+		hint := footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · any other key cancels")
+		return errorStyle.Render(" "+m.deletePrompt(width-1-ansi.StringWidth(hint))) + hint
 	case modeConfirmUndo:
 		hint := footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · ")
 		if m.undo[len(m.undo)-1].failed {
@@ -473,7 +473,7 @@ func (m *Model) viewFooter(width int) string {
 	}
 	hints = append(hints, [][2]string{
 		{"b", "bookmark"}, {"-", "back"}, {"n", "folder"}, {"f", "file"},
-		{"r", "rename"}, {".", "hidden"}, {"s", "sort"},
+		{"r", "rename"}, {"e", "edit"}, {".", "hidden"}, {"s", "sort"},
 	}...)
 	tail := []([2]string){{"?", "help"}, {"q", "cd & quit"}}
 
@@ -561,6 +561,7 @@ func helpContent(width, rows int) []string {
 			{"J  K", "scroll the preview"},
 			{"ctrl+r", "refresh files and git status"},
 			{"M A ? !", "git: modified, added, new, conflict"},
+			{"e", "edit file in $EDITOR"},
 			{"o  ↵ on file", "open with default app"},
 			{"y", "copy path to clipboard"},
 		}},

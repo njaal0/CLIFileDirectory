@@ -167,3 +167,29 @@ func (m *Model) finishUndo(job *transferJob) {
 	}
 	m.report(msg, failed)
 }
+
+// findUndo returns the original paths of the moves that brought the file to
+// path, if it's still the same file.
+func (m *Model) findUndo(path string) map[string]bool {
+	from := map[string]bool{}
+	for _, step := range m.undo {
+		for _, move := range step.moves {
+			if move.To == path && move.Matches() {
+				from[move.From] = true
+			}
+		}
+	}
+	return from
+}
+
+// updateUndo makes the moves from findUndo recognize the file at path after
+// the user has edited it.
+func (m *Model) updateUndo(path string, from map[string]bool) {
+	for _, step := range m.undo {
+		for i, move := range step.moves {
+			if move.To == path && from[move.From] {
+				step.moves[i] = move.Updated()
+			}
+		}
+	}
+}

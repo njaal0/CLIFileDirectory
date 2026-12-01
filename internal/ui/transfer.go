@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -294,12 +295,47 @@ func (m *Model) reveal(name string) {
 
 // ── trash ───────────────────────────────────────────────────────────────
 
-// deletePrompt asks about m.deleting, and mentions items that aren't visible.
-func (m *Model) deletePrompt(maxName int) string {
-	what := plural(len(m.deleting), "item")
-	if len(m.deleting) == 1 {
-		what = "“" + ansi.Truncate(m.deleting[0], maxName, "…") + "”"
+// deleteCountLimit keeps counting quick. Beyond it, the exact number hardly
+// matters.
+const deleteCountLimit = 10_000
+
+// deleteCount is how much is inside the folders that the delete prompt asks
+// about. It's counted in the background, and the prompt can be answered first.
+type deleteCount struct {
+	id       int // identifies the latest prompt; counts for older ones are dropped
+	contents fs.Contents
+	cancel   context.CancelFunc
+}
+
+type deleteCountMsg struct {
+	id       int
+	contents fs.Contents
+}
+
+func (m *Model) startDeleteCount() tea.Cmd {
+	ctx, cancel := context.WithCancel(context.Background())
+	m.deleteCount = deleteCount{id: m.deleteCount.id + 1, cancel: cancel}
+
+	id := m.deleteCount.id
+	paths := make([]string, len(m.deleting))
+	for i, name := range m.deleting {
+		paths[i] = filepath.Join(m.CurrentPath, name)
 	}
+	return func() tea.Msg {
+		return deleteCountMsg{id, fs.CountContents(ctx, paths, deleteCountLimit)}
+	}
+}
+
+func (m *Model) deleteCounted(msg deleteCountMsg) {
+	if msg.id == m.deleteCount.id {
+		m.deleteCount.contents = msg.contents
+	}
+}
+
+// deletePrompt asks about m.deleting. It mentions items that aren't visible,
+// and what's inside folders. A long name is shortened to fit in width.
+func (m *Model) deletePrompt(width int) string {
+	var notes []string
 	visible := map[string]bool{}
 	for _, e := range m.Entries {
 		visible[e.Name] = true
@@ -311,9 +347,26 @@ func (m *Model) deletePrompt(maxName int) string {
 		}
 	}
 	if hidden > 0 {
-		what += fmt.Sprintf(" (%d not shown)", hidden)
+		notes = append(notes, fmt.Sprintf("%d not shown", hidden))
 	}
-	return "Move " + what + " to Trash?"
+	switch c := m.deleteCount.contents; {
+	case c.More:
+		notes = append(notes, fmt.Sprintf("%d+ items inside", c.Items))
+	case c.Items > 0:
+		notes = append(notes, plural(c.Items, "item")+" inside")
+	case c.Folders > 0 && len(m.deleting) == 1:
+		notes = append(notes, "empty")
+	}
+
+	rest := " to Trash?"
+	if len(notes) > 0 {
+		rest = " (" + strings.Join(notes, ", ") + ")" + rest
+	}
+	if len(m.deleting) > 1 {
+		return "Move " + plural(len(m.deleting), "item") + rest
+	}
+	room := max(8, width-ansi.StringWidth("Move “”"+rest))
+	return "Move “" + ansi.Truncate(m.deleting[0], room, "…") + "”" + rest
 }
 
 // trash moves m.deleting to the Trash.

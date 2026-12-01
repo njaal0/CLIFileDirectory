@@ -63,6 +63,7 @@ type Model struct {
 
 	marks        map[string]bool // selected items in CurrentPath, by name
 	deleting     []string        // what the delete prompt is asking about
+	deleteCount  deleteCount
 	clipboard    clipboard
 	job          *transferJob // nil unless something is being copied or moved
 	quitAfterJob bool

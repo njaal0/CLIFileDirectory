@@ -40,6 +40,12 @@ func (m *Model) handle(msg tea.Msg) tea.Cmd {
 	case transferTickMsg:
 		return m.transferProgress()
 
+	case deleteCountMsg:
+		m.deleteCounted(msg)
+
+	case editorDoneMsg:
+		m.editorDone(msg)
+
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.clampScroll()
@@ -219,10 +225,14 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 		// Decide now what will be deleted, so it's exactly what's asked about.
 		if m.deleting = m.targets(); len(m.deleting) > 0 {
 			m.mode = modeConfirmDelete
+			return m.startDeleteCount()
 		}
 
 	case "u":
 		m.startUndo()
+
+	case "e":
+		return m.edit()
 
 	case "o":
 		m.openExternal(m.selectedPath())
@@ -342,6 +352,7 @@ func (m *Model) submitInput() {
 
 func (m *Model) updateConfirmDelete(msg tea.KeyMsg) {
 	m.mode = modeNormal
+	m.deleteCount.cancel()
 	if msg.String() != "y" && msg.String() != "Y" {
 		m.setInfo("delete cancelled")
 		return

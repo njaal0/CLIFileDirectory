@@ -86,9 +86,10 @@ Trykk `?` i programmet for full oversikt.
 | `Mellomrom` / `a` | Marker én / alle |
 | `c` / `x` | Kopier / klipp ut det som er markert (eller der markøren står) |
 | `v` | Lim inn i mappen du står i |
-| `d` | Flytt til papirkurven (spør først) |
+| `d` | Flytt til papirkurven (spør først, og viser hvor mye som ligger i mapper) |
 | `u` | Angre flytting, nytt navn eller sletting (spør først) |
 | `Esc` | Stopp kopiering, ellers fjern markering, filter eller utklipp |
+| `e` | Rediger filen i terminalen (se [Editor](#editor)) |
 | `o` / `Enter` på fil | Åpne med standardprogram |
 | `y` | Kopier stien til utklippstavlen |
 | `q` | Avslutt og `cd` inn i mappen |
@@ -101,6 +102,18 @@ Sortering og visning av skjulte filer huskes til neste gang.
 I et Git-repo vises endringer ved siden av filnavnet: `M` endret, `A` lagt til, `?` ny og `!` konflikt. En mappe viser den viktigste endringen i den.
 
 Et repo kan ha innstillinger som får Git til å kjøre programmer. Slike programmer startes aldri når du blar i mapper. Statusen vises derfor ikke for repoer som definerer egne filtre (f.eks. `git lfs install --local`), eller for delvise kloner (`git clone --filter`). Vanlig `git lfs install` fungerer som normalt.
+
+### Editor
+
+`e` åpner filen i editoren fra `$VISUAL` eller `$EDITOR`. Er ingen av dem satt, brukes `nano`, eller `vi` hvis `nano` ikke finnes. Når du lukker editoren, er du tilbake i appen.
+
+Vil du bruke en annen editor, legger du f.eks. dette i `~/.zshrc`:
+
+```shell
+export EDITOR="code --wait"   # VS Code
+```
+
+Med `--wait` venter `navcd` til du lukker filen i VS Code.
 
 ### Kopiere og flytte
 
@@ -115,7 +128,7 @@ Marker det du vil ha med, trykk `c` eller `x`, gå til en annen mappe og trykk `
 `u` angrer den siste flyttingen, navneendringen eller slettingen til papirkurven. Trykk flere ganger for å gå lenger tilbake. Appen viser hva som skal angres, og spør først.
 
 - **Ingenting overskrives.** Er den opprinnelige plassen opptatt, blir filen liggende der den er, så du kan rydde plass og prøve igjen. Hvis noe ikke kan angres, kan du hoppe over det med `s`.
-- **Det må være den samme filen.** Har noe annet tatt plassen dens, blir det ikke flyttet. Det gjelder også hvis et program har lagret filen på nytt ved å bytte den ut.
+- **Det må være den samme filen.** Har noe annet tatt plassen dens, blir det ikke flyttet. Det gjelder også hvis et annet program har lagret filen på nytt ved å bytte den ut. Du kan fortsatt angre hvis du redigerte den med `e` og editoren var åpen til du var ferdig.
 - **Kopier og nye filer** kan ikke angres med `u`. Slett dem med `d` i stedet.
 - **Du kan bare angre til du lukker appen.** Etter det må slettede filer hentes fra papirkurven.
 

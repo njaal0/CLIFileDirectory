@@ -28,6 +28,25 @@ func RecordMove(from, to string) Moved {
 	return Moved{From: from, To: to, info: info}
 }
 
+// Matches reports whether what was moved is still there.
+func (m Moved) Matches() bool {
+	info, err := os.Lstat(m.To)
+	return err == nil && m.OK() && sameItem(m.info, info)
+}
+
+// Updated returns m for what's there now. It's for files the user has just
+// edited, as many editors save by replacing the file with a new one.
+func (m Moved) Updated() Moved {
+	if info, err := os.Lstat(m.To); err == nil {
+		m.info = info
+	}
+	return m
+}
+
+func sameItem(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.Mode().Type() == b.Mode().Type()
+}
+
 // StartRestore moves items back in the background. Each one goes back to
 // exactly where it was, or stays where it is if that place is taken. It's also
 // left alone if something else has taken its place in the meantime.
@@ -45,7 +64,7 @@ func StartRestore(moves []Moved) *Transfer {
 
 // checkRestore checks that info, which is what's there now, is what was moved.
 func (m Moved) checkRestore(info os.FileInfo) error {
-	if !os.SameFile(m.info, info) || m.info.Mode().Type() != info.Mode().Type() {
+	if !sameItem(m.info, info) {
 		return errors.New("something else has taken its place")
 	}
 	if _, err := os.Stat(filepath.Dir(m.From)); err != nil {
