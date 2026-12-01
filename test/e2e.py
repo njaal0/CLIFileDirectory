@@ -138,16 +138,31 @@ class Terminal:
 
     def ask(self, command):
         """Runs a command in the shell and returns its output. It goes through
-        a file, so it doesn't matter how the shell draws its prompt."""
+        a file, so it doesn't matter how the shell draws its prompt.
+
+        A shell that's starting can lose some of what's typed, and then runs
+        something else. So the answer only counts if both markers around it
+        are there. If not, the command is run again, so it must be safe to
+        repeat."""
         answer = Path(self.home, "answer")
-        for _ in range(5):  # a shell that's starting can drop what's typed
+        for n in range(5):
             answer.unlink(missing_ok=True)
-            os.write(self.fd, f"{command} > ~/answer.tmp; mv ~/answer.tmp ~/answer\r".encode())
-            end = time.time() + 4
-            while time.time() < end:
+            begin, end = f"begin-{n}", f"end-{n}"
+            if n > 0:
+                os.write(self.fd, b"\x03\x15")  # stop what's running and clear the line
+                self.read(0.5)
+            os.write(self.fd, (
+                f"echo {begin} > ~/answer.tmp && {command} >> ~/answer.tmp && "
+                f"echo {end} >> ~/answer.tmp; mv ~/answer.tmp ~/answer\r"
+            ).encode())
+            deadline = time.time() + 4
+            while time.time() < deadline:
                 self.read(0.1)
                 if answer.exists():
-                    return answer.read_text().strip()
+                    lines = answer.read_text().splitlines()
+                    if len(lines) >= 2 and lines[0] == begin and lines[-1] == end:
+                        return "\n".join(lines[1:-1])
+                    break
         return "(no answer)"
 
     def close(self):
@@ -216,7 +231,7 @@ def test_first_run(tmp, program, name, path):
         return (config.read_text() if config.exists() else None) == original
 
     t = start_shell(name, path, home, program.parent)
-    level = int(t.ask("echo $SHLVL") if t.ask("pwd") else 0)
+    level = int(t.ask("echo $SHLVL"))
     check("asks before changing anything", t.send("navcd\r", b"Add it now?") and unchanged(), t.out)
     check("opens after Enter", t.send("enter", APP), t.out)
     check("goes into a folder", t.send("right", b"empty folder"), t.out)

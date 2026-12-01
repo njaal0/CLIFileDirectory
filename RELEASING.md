@@ -14,6 +14,10 @@ GitHub kjører testene på nytt og lager en release med ferdige programmer for m
 
 Bruk f.eks. `v1.0.0-rc1` for en prøveversjon. Da oppdateres ikke Homebrew, og `install.sh` fortsetter å bruke siste vanlige versjon.
 
+### Hvis macOS-jobben ikke starter
+
+Noen ganger har ikke GitHub en ledig Mac. Da avbrytes jobben etter en stund med meldingen «The job was not acquired by Runner». Det er ikke en feil i koden. Åpne kjøringen, og velg **Re-run jobs → Re-run failed jobs**. Er `release`-jobben allerede ferdig, må den ikke kjøres på nytt.
+
 ## Sette opp Homebrew (én gang)
 
 1. Lag et offentlig repo som heter `homebrew-tap`, og huk av for å legge til en README. Repoet kan ikke være tomt.

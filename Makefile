@@ -10,4 +10,4 @@ build:
 	go build -o bin/navcd ./cmd/navcd
 
 test:
-	go test ./...
+	./test/check.sh

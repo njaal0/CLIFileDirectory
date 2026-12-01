@@ -10,13 +10,11 @@ permissions:
   contents: read
 
 jobs:
+  # Linux has a case-sensitive disk and reuses inode numbers, which some tests
+  # need.
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        # Linux has a case-sensitive disk, which some tests need.
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,21 +22,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Check formatting
-        run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
-      - run: go vet ./...
-      - name: Run the tests
-        shell: bash # makes a pipe fail if any part of it does
-        run: |
-          log="$RUNNER_TEMP/test.log"
-          if ! go test -race ./... 2>&1 | tee "$log"; then
-            # Show the failures on the summary page too.
-            details=$(grep -vE '^(ok|\?) ' "$log" | tail -n 60)
-            details=${details//'%'/%25}
-            details=${details//$'\n'/%0A}
-            echo "::error title=go test::$details"
-            exit 1
-          fi
+      - run: test/check.sh
 
   # Builds the same archives as a release, and uses them like a Linux user would.
   linux:
@@ -74,3 +58,18 @@ jobs:
           qemu-arm -cpu arm1176 "$RUNNER_TEMP/arm/navcd" --version
       - name: Install and use it in real terminals
         run: xvfb-run -a python3 test/e2e.py dist --require bash,zsh,fish,trash-list,trash-restore,xclip
+
+  # Macs can be hard to get, and GitHub gives up after a while. This waits for
+  # the Linux jobs, so that a failure there shows up right away. It uses an
+  # Intel Mac since the shortage has been of arm64 ones, which macos-latest is.
+  macos:
+    needs: [test, linux]
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: test/check.sh
