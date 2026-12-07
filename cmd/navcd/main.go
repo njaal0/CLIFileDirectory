@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 	"github.com/njaal0/CLIFileDirectory/internal/state"
 	"github.com/njaal0/CLIFileDirectory/internal/ui"
 )
@@ -80,7 +81,7 @@ func runBrowser(store *state.Store, args []string) int {
 
 	// Joining the words lets folder names with spaces work without quotes.
 	if target := strings.Join(args, " "); target != "" {
-		p, err := filepath.Abs(expandHome(target))
+		p, err := filepath.Abs(paths.ExpandHome(target))
 		if err != nil {
 			printError(err)
 			return 1
@@ -104,7 +105,7 @@ func runBrowser(store *state.Store, args []string) int {
 			printError(err)
 			return 1
 		}
-		fmt.Fprintln(os.Stderr, "→", tildify(path))
+		fmt.Fprintln(os.Stderr, "→", paths.Tildify(path))
 		return arrive(store, path, cwd, direct, ready)
 	}
 
@@ -169,20 +170,4 @@ func currentVersion() string {
 		return info.Main.Version
 	}
 	return "(unknown)"
-}
-
-func expandHome(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, p[1:])
-		}
-	}
-	return p
-}
-
-func tildify(p string) string {
-	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(p, home) {
-		return "~" + p[len(home):]
-	}
-	return p
 }

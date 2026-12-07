@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 	"github.com/njaal0/CLIFileDirectory/internal/state"
 )
 
@@ -358,14 +358,5 @@ func (m *Model) updateConfirmDelete(msg tea.KeyMsg) {
 	m.trash()
 }
 
-func tildify(p string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if p == home {
-			return "~"
-		}
-		if strings.HasPrefix(p, home+string(filepath.Separator)) {
-			return "~" + p[len(home):]
-		}
-	}
-	return p
-}
+// tildify writes the home folder as ~.
+func tildify(p string) string { return paths.Tildify(p) }
