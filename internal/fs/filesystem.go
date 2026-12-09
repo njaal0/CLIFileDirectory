@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -116,6 +117,9 @@ func ValidateName(name string) error {
 		return errors.New("invalid name")
 	case strings.ContainsRune(name, os.PathSeparator):
 		return errors.New("name cannot contain " + string(os.PathSeparator))
+	case strings.IndexFunc(name, unicode.IsControl) >= 0:
+		// Such as a line break, which breaks most lists of files.
+		return errors.New("name cannot contain line breaks or other control characters")
 	}
 	return nil
 }

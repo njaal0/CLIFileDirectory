@@ -137,7 +137,7 @@ func TestCreateRefusesToOverwrite(t *testing.T) {
 }
 
 func TestValidateName(t *testing.T) {
-	for _, name := range []string{"", "  ", ".", "..", "a" + string(os.PathSeparator) + "b"} {
+	for _, name := range []string{"", "  ", ".", "..", "a" + string(os.PathSeparator) + "b", "a\nb", "a\tb", "a\rb", "a\x00b", "a\x1b[31m", "a\u0085b"} {
 		if ValidateName(name) == nil {
 			t.Errorf("%q should be rejected", name)
 		}

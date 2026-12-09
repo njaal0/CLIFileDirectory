@@ -29,6 +29,10 @@ func (t *textInput) handle(msg tea.KeyMsg) bool {
 		if msg.Type == tea.KeySpace {
 			r = []rune{' '}
 		}
+		if msg.Paste {
+			// Copied text often ends with a line break.
+			r = []rune(strings.Trim(string(r), "\r\n"))
+		}
 		t.value = append(t.value[:t.cursor], append(append([]rune{}, r...), t.value[t.cursor:]...)...)
 		t.cursor += len(r)
 		return true

@@ -172,3 +172,47 @@ func TestSettingsAreRemembered(t *testing.T) {
 		t.Errorf("hidden %v, sort %s", again.showHidden, again.sortMode)
 	}
 }
+
+func TestPastedNames(t *testing.T) {
+	m, dir := newTestModel(t, 0)
+	paste := func(text string) {
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text), Paste: true})
+	}
+
+	// A line break around what's pasted is dropped.
+	m.Update(keys("f"))
+	paste("\nnotes.txt\r\n")
+	press(m, tea.KeyEnter)
+	if !there(dir, "notes.txt") || m.mode != modeNormal {
+		t.Errorf("not created, msg %q", m.message)
+	}
+
+	// One inside it is refused, and the prompt stays open to fix it.
+	m.Update(keys("f"))
+	paste("two\nlines")
+	press(m, tea.KeyEnter)
+	if m.mode != modeNewFile || !m.messageErr || !strings.Contains(m.message, "line breaks") {
+		t.Errorf("mode %d, msg %q", m.mode, m.message)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 3 { // .hidden, notes.txt, sub
+		t.Errorf("%d entries", len(entries))
+	}
+
+	// Renaming has the same rule.
+	press(m, tea.KeyEsc)
+	m.reload("notes.txt")
+	m.Update(keys("r"))
+	m.input.set("")
+	paste("a\nb")
+	press(m, tea.KeyEnter)
+	if !there(dir, "notes.txt") || m.mode != modeRename {
+		t.Errorf("renamed, msg %q", m.message)
+	}
+
+	// Typed text is never changed.
+	var in textInput
+	in.handle(keys("a\n"))
+	if in.String() != "a\n" {
+		t.Errorf("got %q", in.String())
+	}
+}
