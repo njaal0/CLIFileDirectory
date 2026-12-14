@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/njaal0/CLIFileDirectory/internal/highlight"
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 )
 
 const (
@@ -94,12 +95,12 @@ func (m *Model) viewHeader(width int) string {
 	}
 	right := footerStyle.Render(counts) + " " + badgeStyle.Render("sort: "+m.sortMode.String())
 	if m.filter != "" {
-		right = badgeStyle.Render("filter: "+m.filter) + " " + right
+		right = badgeStyle.Render("filter: "+paths.Printable(m.filter)) + " " + right
 	}
 	right += " "
 
 	// Breadcrumb: parent path muted, current folder highlighted.
-	path := tildify(m.CurrentPath)
+	path := paths.Display(m.CurrentPath)
 	parent, current := filepath.Split(path)
 	if current == "" { // filesystem root
 		parent, current = "", path
@@ -141,7 +142,7 @@ func (m *Model) listLines(width, rows int) []string {
 	if len(m.Entries) == 0 {
 		msg := "  empty folder"
 		if m.filter != "" {
-			msg = "  no matches for “" + m.filter + "”"
+			msg = "  no matches for “" + paths.Printable(m.filter) + "”"
 		} else if len(m.all) > 0 {
 			msg = "  only hidden files here · press . to show them"
 		}
@@ -185,7 +186,7 @@ func (m *Model) listLines(width, rows int) []string {
 		}
 		e := m.Entries[i]
 
-		name := e.Name
+		name := paths.Printable(e.Name)
 		if e.IsDir {
 			name += "/"
 		}
@@ -281,7 +282,7 @@ func (m *Model) previewLines(width, rows int) []string {
 	e, ok := m.selected()
 	if ok {
 		p := m.preview.data
-		title := e.Name
+		title := paths.Printable(e.Name)
 		if e.IsDir {
 			title += "/"
 		}
@@ -299,7 +300,7 @@ func (m *Model) previewLines(width, rows int) []string {
 			add(" " + footerStyle.Render(fit(plural(len(p.entries), "item")+pos, inner)) + " ")
 			add(spaces(width))
 			for _, c := range p.entries[start:end] {
-				name := c.Name
+				name := paths.Printable(c.Name)
 				style := fileStyle
 				if c.IsDir {
 					name += "/"
@@ -401,7 +402,7 @@ func (m *Model) viewStatus(width int) string {
 		}
 	}
 
-	message := m.message
+	message := paths.Printable(m.message)
 	if message == "" && m.job != nil {
 		message = m.job.progress()
 	}
@@ -443,13 +444,13 @@ func (m *Model) viewFooter(width int) string {
 		return prompt("Rename to:", "↵ rename · esc cancel")
 	case modeConfirmDelete:
 		hint := footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · any other key cancels")
-		return errorStyle.Render(" "+m.deletePrompt(width-1-ansi.StringWidth(hint))) + hint
+		return errorStyle.Render(" "+paths.Printable(m.deletePrompt(width-1-ansi.StringWidth(hint)))) + hint
 	case modeConfirmUndo:
 		hint := footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · ")
 		if m.undo[len(m.undo)-1].failed {
 			hint += keyStyle.Render("s") + footerStyle.Render(" skip it · ")
 		}
-		return inputLabelStyle.Render(" "+m.undoPrompt(width)) + hint + footerStyle.Render("any other key cancels")
+		return inputLabelStyle.Render(" "+paths.Printable(m.undoPrompt(width))) + hint + footerStyle.Render("any other key cancels")
 	case modeHelp:
 		if m.maxHelpOffset() > 0 {
 			return footerStyle.Render(" ↑↓ scroll · any other key closes help")

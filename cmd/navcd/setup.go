@@ -58,7 +58,7 @@ func offerSetup(store *state.Store) bool {
 	}
 
 	fmt.Fprintln(os.Stderr, "Welcome to navcd! To change your terminal's folder, it needs a small")
-	fmt.Fprintf(os.Stderr, "function in %s. You only need to do this once.\n\n", paths.Tildify(config))
+	fmt.Fprintf(os.Stderr, "function in %s. You only need to do this once.\n\n", paths.Display(config))
 	yes, err := confirm(os.Stdin, os.Stderr, "Add it now? [Y/n] ")
 	if err != nil {
 		return false // no answer, so ask again next time
@@ -108,7 +108,7 @@ func setUp(sh, bin string) error {
 	if res.Updated {
 		verb = "Updated"
 	}
-	fmt.Fprintf(os.Stderr, "✓ %s navcd in %s\n", verb, paths.Tildify(res.ConfigFile))
+	fmt.Fprintf(os.Stderr, "✓ %s navcd in %s\n", verb, paths.Display(res.ConfigFile))
 	if res.LegacyLine > 0 {
 		fmt.Fprintf(os.Stderr, "  note: an older hand-written navcd() is on line %d of that file.\n", res.LegacyLine)
 		fmt.Fprintln(os.Stderr, "        The new one overrides it, but you can delete the old one.")
@@ -166,7 +166,7 @@ func openShell(dir string) error {
 	}
 	os.Setenv("PWD", dir) // keeps the path as it was chosen, links included
 	os.Setenv(subshellEnv, "1")
-	fmt.Fprintf(os.Stderr, "→ %s (in a new shell, just this once)\n", paths.Tildify(dir))
+	fmt.Fprintf(os.Stderr, "→ %s (in a new shell, just this once)\n", paths.Display(dir))
 	if err := syscall.Exec(path, args, os.Environ()); err != nil {
 		return fmt.Errorf("can't start a new shell: %w", err)
 	}
@@ -210,10 +210,10 @@ func runUninstall(store *state.Store, args []string) int {
 		printError(err)
 	}
 	if !removed {
-		fmt.Fprintf(os.Stderr, "Nothing to remove: navcd didn't add anything to %s\n", paths.Tildify(path))
+		fmt.Fprintf(os.Stderr, "Nothing to remove: navcd didn't add anything to %s\n", paths.Display(path))
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "✓ Removed navcd from %s (open a new terminal for it to take effect)\n", paths.Tildify(path))
+	fmt.Fprintf(os.Stderr, "✓ Removed navcd from %s (open a new terminal for it to take effect)\n", paths.Display(path))
 	return 0
 }
 

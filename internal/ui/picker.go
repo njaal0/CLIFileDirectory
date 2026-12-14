@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -15,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
 	"github.com/njaal0/CLIFileDirectory/internal/fuzzy"
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 )
 
 const (
@@ -53,13 +53,7 @@ type pickMatch struct {
 type findTickMsg struct{ id int }
 
 func newPickItem(path, label string, isDir bool) pickItem {
-	// Control characters in a name would break the layout.
-	label = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return '·'
-		}
-		return r
-	}, label)
+	label = paths.Printable(label)
 	return pickItem{path: path, label: label, folded: fuzzy.Fold(label), isDir: isDir}
 }
 
@@ -298,7 +292,7 @@ func (m *Model) pickerLines(width, rows int) []string {
 		msg := "nothing found"
 		switch {
 		case m.input.String() != "":
-			msg = "no matches for “" + m.input.String() + "”"
+			msg = "no matches for “" + paths.Printable(m.input.String()) + "”"
 		case m.mode == modeJump:
 			msg = "no saved folders yet · b bookmarks a folder, q adds it to recent"
 		case !p.status.Done:

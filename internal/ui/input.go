@@ -5,6 +5,7 @@ import (
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 )
 
 // textInput is a minimal single-line editor that works on runes, so
@@ -96,12 +97,12 @@ func (t *textInput) selectStem() {
 
 // view renders the text with a block cursor.
 func (t *textInput) view() string {
-	before := string(t.value[:t.cursor])
+	before := paths.Printable(string(t.value[:t.cursor]))
 	cursorChar := " "
 	after := ""
 	if t.cursor < len(t.value) {
-		cursorChar = string(t.value[t.cursor])
-		after = string(t.value[t.cursor+1:])
+		cursorChar = paths.Printable(string(t.value[t.cursor]))
+		after = paths.Printable(string(t.value[t.cursor+1:]))
 	}
 	return inputStyle.Render(before) + cursorStyle.Render(cursorChar) + inputStyle.Render(after)
 }

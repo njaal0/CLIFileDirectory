@@ -44,3 +44,17 @@ func TestExpandHome(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintable(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain blåbær 漢字":             "plain blåbær 漢字",
+		"two\nlines":                  "two·lines",
+		"tab\there":                   "tab·here",
+		"\x1b[31mred\x1b]0;title\x07": "·[31mred·]0;title·",
+		"c1\u009b31m":                 "c1·31m",
+	} {
+		if got := Printable(in); got != want {
+			t.Errorf("Printable(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

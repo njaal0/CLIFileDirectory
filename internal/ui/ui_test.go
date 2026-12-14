@@ -216,3 +216,30 @@ func TestPastedNames(t *testing.T) {
 		t.Errorf("got %q", in.String())
 	}
 }
+
+func TestNamesCannotBreakTheScreen(t *testing.T) {
+	m, dir := newTestModel(t, 0)
+	odd := []string{"two\nlines", "tab\there", "esc\x1b]52;c;cGFzdGVk\x07\x1b[31m"}
+	for _, name := range odd {
+		os.WriteFile(filepath.Join(dir, name), []byte("x"), 0644)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 12})
+	for _, name := range odd {
+		m.reload(name)
+		m.mode, m.deleting = modeNormal, []string{name}
+		m.setInfo("renamed a → " + name)
+		m.filter = name
+		for _, mode := range []mode{modeNormal, modeConfirmDelete, modeRename, modeSearch} {
+			m.mode = mode
+			m.input.set(name)
+			view := m.View()
+			if lines := strings.Split(view, "\n"); len(lines) != 12 {
+				t.Errorf("%q in mode %d: %d lines, want 12", name, mode, len(lines))
+			}
+			if strings.Contains(view, "\x1b]52") || strings.Contains(view, "\t") || strings.Contains(view, "\x07") {
+				t.Errorf("%q in mode %d: control characters reach the terminal", name, mode)
+			}
+		}
+		m.filter = ""
+	}
+}

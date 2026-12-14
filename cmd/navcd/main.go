@@ -63,18 +63,18 @@ func run(args []string) int {
 		fmt.Print(usage)
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "navcd: unknown option %s (see navcd --help)\n", args[0])
+	fmt.Fprintf(os.Stderr, "navcd: unknown option %s (see navcd --help)\n", paths.Printable(args[0]))
 	return 1
 }
 
 func now() time.Time { return time.Now() }
 
-func printError(err error) { fmt.Fprintln(os.Stderr, "navcd:", err) }
+func printError(err error) { fmt.Fprintln(os.Stderr, "navcd:", paths.Printable(err.Error())) }
 
 func runBrowser(store *state.Store, args []string) int {
 	cwd, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "navcd: cannot get working directory:", err)
+		printError(fmt.Errorf("cannot get working directory: %w", err))
 		return 1
 	}
 	startPath, query := cwd, ""
@@ -89,7 +89,7 @@ func runBrowser(store *state.Store, args []string) int {
 		if isDir(p) {
 			startPath = p
 		} else if looksLikePath(target) {
-			fmt.Fprintf(os.Stderr, "navcd: %s is not a directory\n", target)
+			fmt.Fprintf(os.Stderr, "navcd: %s is not a directory\n", paths.Printable(target))
 			return 1
 		} else {
 			query = target
@@ -105,7 +105,7 @@ func runBrowser(store *state.Store, args []string) int {
 			printError(err)
 			return 1
 		}
-		fmt.Fprintln(os.Stderr, "→", paths.Tildify(path))
+		fmt.Fprintln(os.Stderr, "→", paths.Display(path))
 		return arrive(store, path, cwd, direct, ready)
 	}
 
