@@ -248,8 +248,10 @@ func (m *Model) highlight(name string, style lipgloss.Style) string {
 	if m.filter == "" {
 		return style.Render(name)
 	}
-	idx := strings.Index(strings.ToLower(name), strings.ToLower(m.filter))
-	end := idx + len(m.filter)
+	name = paths.Compose(name)
+	filter := paths.Fold(m.filter)
+	idx := strings.Index(paths.Fold(name), filter)
+	end := idx + len(filter)
 	if idx < 0 || end > len(name) {
 		return style.Render(name)
 	}

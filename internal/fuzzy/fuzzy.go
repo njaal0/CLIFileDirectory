@@ -4,10 +4,13 @@ package fuzzy
 import (
 	"strings"
 	"unicode"
+
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 )
 
 // Fold lowercases s rune by rune, so positions in the result line up with
-// []rune(s). Match expects its target in this form.
+// []rune(s). Match expects its target in this form, made from text that has
+// been through paths.Compose.
 func Fold(s string) []rune {
 	r := []rune(s)
 	for i := range r {
@@ -21,7 +24,7 @@ type Pattern [][]rune
 
 func Parse(query string) Pattern {
 	var p Pattern
-	for _, word := range strings.Fields(query) {
+	for _, word := range strings.Fields(paths.Compose(query)) {
 		p = append(p, Fold(word))
 	}
 	return p

@@ -282,3 +282,35 @@ func TestParseSort(t *testing.T) {
 		t.Error("unknown values should sort by name")
 	}
 }
+
+func TestSortNumbersByValue(t *testing.T) {
+	want := []string{
+		"01", "1", "2", "10", "99999999999999999999998", "99999999999999999999999",
+		"note", "note 1.txt", "note 2.txt", "Note 10.txt", "note 10b.txt", "v1.2.9", "v1.2.10",
+	}
+	var es []Entry
+	for i := len(want) - 1; i >= 0; i-- {
+		es = append(es, Entry{Name: want[i]})
+	}
+	Sort(es, SortName)
+	for i, e := range es {
+		if e.Name != want[i] {
+			t.Errorf("%d: got %q, want %q", i, e.Name, want[i])
+		}
+	}
+}
+
+func TestSortBySizeIgnoresFolderSize(t *testing.T) {
+	es := []Entry{
+		{Name: "small", Size: 1}, {Name: "large", Size: 5},
+		{Name: "b", IsDir: true, Size: 9000}, {Name: "a", IsDir: true, Size: 96},
+	}
+	Sort(es, SortSize)
+	got := ""
+	for _, e := range es {
+		got += e.Name + " "
+	}
+	if got != "a b large small " {
+		t.Errorf("got %s", got)
+	}
+}

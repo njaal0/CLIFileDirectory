@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 )
 
 // Entry is a directory entry with the metadata the UI needs, loaded once per
@@ -88,7 +90,13 @@ func ListEntries(path string) ([]Entry, error) {
 }
 
 // Sort orders entries in place: directories first, then by the given mode.
+// Folders are sorted by name when sorting by size, since the size of a folder
+// itself says nothing about what's in it.
 func Sort(entries []Entry, mode SortMode) {
+	folded := make(map[string]string, len(entries))
+	for _, e := range entries {
+		folded[e.Name] = paths.Fold(e.Name)
+	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		a, b := entries[i], entries[j]
 		if a.IsDir != b.IsDir {
@@ -100,12 +108,48 @@ func Sort(entries []Entry, mode SortMode) {
 				return a.ModTime.After(b.ModTime)
 			}
 		case SortSize:
-			if a.Size != b.Size {
+			if !a.IsDir && a.Size != b.Size {
 				return a.Size > b.Size
 			}
 		}
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		return naturalLess(folded[a.Name], folded[b.Name])
 	})
+}
+
+// naturalLess orders text with numbers by their value, so that "note 2" comes
+// before "note 10".
+func naturalLess(a, b string) bool {
+	fullA, fullB := a, b
+	for a != "" && b != "" {
+		if numA, numB := leadingDigits(a), leadingDigits(b); numA != "" && numB != "" {
+			a, b = a[len(numA):], b[len(numB):]
+			// Compared as text, since they can be too long for an integer.
+			numA, numB = strings.TrimLeft(numA, "0"), strings.TrimLeft(numB, "0")
+			if len(numA) != len(numB) {
+				return len(numA) < len(numB)
+			}
+			if numA != numB {
+				return numA < numB
+			}
+			continue
+		}
+		if a[0] != b[0] {
+			return a[0] < b[0]
+		}
+		a, b = a[1:], b[1:]
+	}
+	if a != "" || b != "" {
+		return a == ""
+	}
+	return fullA < fullB // such as "01" and "1"
+}
+
+func leadingDigits(s string) string {
+	end := 0
+	for end < len(s) && '0' <= s[end] && s[end] <= '9' {
+		end++
+	}
+	return s[:end]
 }
 
 // ValidateName rejects names that would escape the current directory.

@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 )
 
 const transferInterval = 50 * time.Millisecond // how often progress is shown
@@ -287,7 +288,7 @@ func (m *Model) reveal(name string) {
 	if strings.HasPrefix(name, ".") {
 		m.showHidden = true
 	}
-	if !strings.Contains(strings.ToLower(name), strings.ToLower(m.filter)) {
+	if !strings.Contains(paths.Fold(name), paths.Fold(m.filter)) {
 		m.filter = ""
 	}
 	m.reload(name)

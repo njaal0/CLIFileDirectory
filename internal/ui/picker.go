@@ -53,7 +53,7 @@ type pickMatch struct {
 type findTickMsg struct{ id int }
 
 func newPickItem(path, label string, isDir bool) pickItem {
-	label = paths.Printable(label)
+	label = paths.Compose(paths.Printable(label))
 	return pickItem{path: path, label: label, folded: fuzzy.Fold(label), isDir: isDir}
 }
 

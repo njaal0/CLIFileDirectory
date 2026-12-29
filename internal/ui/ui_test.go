@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 	"github.com/njaal0/CLIFileDirectory/internal/state"
 )
 
@@ -241,5 +242,35 @@ func TestNamesCannotBreakTheScreen(t *testing.T) {
 			}
 		}
 		m.filter = ""
+	}
+}
+
+// Macs can store å as an a followed by a ring.
+func TestSearchFindsDecomposedNames(t *testing.T) {
+	m, dir := newTestModel(t, 1)
+	name := "Bla\u030aba\u0308r.txt"
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	m.reload("")
+	for _, query := range []string{"blå", "bla\u030a"} {
+		m.Update(keys("/"))
+		m.Update(keys(query))
+		if len(m.Entries) != 1 || m.Entries[0].Name != name {
+			t.Errorf("filter %q: got %v", query, m.Entries)
+		}
+		if !strings.Contains(paths.Compose(ansi.Strip(m.View())), "Blåbär.txt") {
+			t.Errorf("filter %q: the name isn't shown", query)
+		}
+		press(m, tea.KeyEsc)
+
+		m.mode = modeFind
+		m.input.set(query)
+		m.picker = picker{items: []pickItem{newPickItem(filepath.Join(dir, name), name, false)}}
+		m.filterPicker()
+		if item, ok := m.picked(); !ok || item.path != filepath.Join(dir, name) {
+			t.Errorf("find %q: got %+v", query, item)
+		}
+		m.closePicker()
 	}
 }

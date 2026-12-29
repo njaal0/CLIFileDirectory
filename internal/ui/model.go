@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
 	"github.com/njaal0/CLIFileDirectory/internal/git"
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 	"github.com/njaal0/CLIFileDirectory/internal/state"
 )
 
@@ -138,13 +139,13 @@ func (m *Model) reload(selectName string) {
 
 // refreshVisible recomputes Entries from all, then restores the selection.
 func (m *Model) refreshVisible(selectName string) {
-	q := strings.ToLower(m.filter)
+	q := paths.Fold(m.filter)
 	visible := make([]fs.Entry, 0, len(m.all))
 	for _, e := range m.all {
 		if !m.showHidden && e.IsHidden() && !(q != "" && strings.HasPrefix(q, ".")) {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(e.Name), q) {
+		if q != "" && !strings.Contains(paths.Fold(e.Name), q) {
 			continue
 		}
 		visible = append(visible, e)
