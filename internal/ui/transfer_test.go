@@ -1,14 +1,17 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/njaal0/CLIFileDirectory/internal/fs"
 )
 
 func finishJob(t *testing.T, m *Model) {
@@ -267,5 +270,163 @@ func TestErrorReasonFitsOnScreen(t *testing.T) {
 	m.report("moved b.txt", []failure{{"dir", &os.PathError{Op: "write", Path: path, Err: os.ErrPermission}}})
 	if v := ansi.Strip(m.View()); !strings.Contains(v, "write huge.bin: permission denied") {
 		t.Errorf("reason not visible:\n%s", v)
+	}
+}
+
+func TestCopyProgress(t *testing.T) {
+	m, _ := newTestModel(t, 1)
+	const gb = 1 << 30
+	copying := &transferJob{srcs: make([]string, 5), status: fs.TransferStatus{
+		Current: "film.mov", Results: make([]fs.TransferResult, 1), Bytes: gb*12/10 + 1, Total: 4 * gb, TotalFinal: true}}
+	counting := *copying
+	counting.status.TotalFinal = false
+	starting := *copying
+	starting.status.Bytes = 0
+	within := &transferJob{srcs: make([]string, 2), move: true, status: fs.TransferStatus{Current: "a", TotalFinal: true}}
+	deleting := &transferJob{srcs: make([]string, 2), trash: true, status: fs.TransferStatus{Current: "a"}}
+	long := *copying
+	long.status.Current = strings.Repeat("long", 20) + "\n"
+	for _, test := range []struct {
+		job   *transferJob
+		width int
+		want  string
+	}{
+		{copying, 100, "copying 2/5 · film.mov · 1.2 GB of 4.0 GB · 30%"},
+		{&counting, 100, "copying 2/5 · film.mov · 1.2 GB"},
+		{&starting, 100, "copying 2/5 · film.mov · 0 B of 4.0 GB · 0%"},
+		{within, 100, "moving 1/2 · a"},
+		{deleting, 100, "deleting 1/2 · a"},
+		{&long, 50, "copying 2/5 · longlonglo… · 1.2 GB of 4.0 GB · 30%"},
+		{copying, 40, "copying 2/5 · 1.2 GB of 4.0 GB · 30%"},
+		{copying, 20, "copying 2/5 · 30%"},
+	} {
+		if got := test.job.progress(test.width); got != test.want {
+			t.Errorf("in %d: got %q, want %q", test.width, got, test.want)
+		}
+	}
+
+	m.job = &long
+	for _, width := range []int{120, 80, 60, 40, 24} {
+		m.width = width
+		if v := ansi.Strip(m.viewStatus(width)); !strings.Contains(v, " · 30% ") || ansi.StringWidth(v) != width {
+			t.Errorf("width %d: %q", width, v)
+		}
+	}
+}
+
+// Items that are renamed finish before those that have to be copied.
+func TestResultsInAnotherOrder(t *testing.T) {
+	m, dir := newTestModel(t, 0)
+	a, b, c := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")
+	m.clipboard = clipboard{paths: []string{a, b, c}, move: true}
+	m.job = &transferJob{srcs: m.clipboard.paths, move: true, start: m.location(), transfer: fakeJob{
+		{Src: c, Dst: filepath.Join(dir, "sub", "c")},
+		{Src: a, Err: os.ErrPermission},
+		{Src: b, Dst: filepath.Join(dir, "sub", "b")},
+	}}
+	finishJob(t, m)
+	if len(m.clipboard.paths) != 1 || m.clipboard.paths[0] != a || !strings.HasPrefix(m.message, "1 failed (a: ") ||
+		!strings.HasSuffix(m.message, "moved 2 items") {
+		t.Errorf("clipboard %v, msg %q", m.clipboard.paths, m.message)
+	}
+}
+
+// c and x work while a move is running, and what they pick up must survive it.
+func TestPickingUpDuringAMove(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		for _, during := range []string{"other", "same", "cleared", "nothing"} {
+			m, dir := newTestModel(t, 2)
+			a, b := filepath.Join(dir, "file00.txt"), filepath.Join(dir, "file01.txt")
+			m.reload("file00.txt")
+			m.Update(keys("x"))
+			m.navigate(filepath.Join(dir, "sub"), "")
+			m.Update(keys("v"))
+			result := fs.TransferResult{Src: a, Dst: filepath.Join(dir, "sub", "file00.txt")}
+			if fails {
+				result = fs.TransferResult{Src: a, Err: os.ErrPermission}
+			}
+			for !m.job.transfer.Status().Done {
+				time.Sleep(time.Millisecond)
+			}
+			m.job.transfer = fakeJob{result}
+
+			var want []string
+			move := false
+			switch during {
+			case "other":
+				m.CurrentPath = dir
+				m.marks = map[string]bool{"file01.txt": true}
+				m.all = []fs.Entry{{Name: "file01.txt"}}
+				m.Update(keys("c"))
+				want = []string{b}
+			case "same":
+				m.CurrentPath = dir
+				m.marks = map[string]bool{"file00.txt": true}
+				m.all = []fs.Entry{{Name: "file00.txt"}}
+				m.Update(keys("x"))
+				want, move = []string{a}, true
+			case "cleared":
+				m.clipboard = clipboard{}
+			case "nothing":
+				if fails {
+					want, move = []string{a}, true
+				}
+			}
+			finishJob(t, m)
+			if !slices.Equal(m.clipboard.paths, want) || m.clipboard.move != move {
+				t.Errorf("fails %v, %s: clipboard %+v, want %v", fails, during, m.clipboard, want)
+			}
+		}
+	}
+}
+
+// Renaming a folder in the meantime doesn't make it another clipboard.
+func TestFailedMoveFollowsARenamedFolder(t *testing.T) {
+	m, dir := newTestModel(t, 0)
+	sub, moved := filepath.Join(dir, "sub"), filepath.Join(dir, "moved")
+	os.WriteFile(filepath.Join(sub, "a"), nil, 0644)
+	m.navigate(sub, "a")
+	m.Update(keys("x"))
+	m.job = &transferJob{srcs: m.clipboard.paths, move: true, clip: m.clipboard.id, start: m.location(),
+		transfer: fakeJob{{Src: filepath.Join(sub, "a"), Err: os.ErrPermission}}}
+	os.Rename(sub, moved)
+	m.followRename(sub, moved)
+	finishJob(t, m)
+	if want := []string{filepath.Join(moved, "a")}; !slices.Equal(m.clipboard.paths, want) || !m.clipboard.move {
+		t.Errorf("clipboard %+v, want %v", m.clipboard, want)
+	}
+}
+
+func TestLongNamesDoNotHideTheReason(t *testing.T) {
+	long := strings.Repeat("n", 300)
+	for _, key := range []string{"n", "f", "r"} {
+		m, _ := newTestModel(t, 1)
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		m.reload("file00.txt")
+		m.Update(keys(key))
+		m.input.set(long)
+		press(m, tea.KeyEnter)
+		if v := ansi.Strip(m.viewStatus(80)); !m.messageErr || !strings.Contains(v, "name too long: nnn") {
+			t.Errorf("%s: status %q", key, v)
+		}
+	}
+}
+
+func TestDeletingVeryManyFoldersIsQuick(t *testing.T) {
+	m, dir := newTestModel(t, 0)
+	const count = 50_000
+	before := make([]fs.Entry, count)
+	gone := make([]string, count)
+	for i := range before {
+		gone[i] = fmt.Sprintf("folder %06d", i)
+		before[i] = fs.Entry{Name: gone[i], IsDir: true}
+	}
+	start := time.Now()
+	m.leaveDeleted(filepath.Join(dir, gone[0]), before, gone[:count-1])
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("took %v", took)
+	}
+	if len(m.Entries) != 1 || selectedName(m) != gone[count-1] {
+		t.Errorf("%d left, on %q", len(m.Entries), selectedName(m))
 	}
 }

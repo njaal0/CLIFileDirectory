@@ -2,19 +2,22 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/njaal0/CLIFileDirectory/internal/fs"
 	"github.com/njaal0/CLIFileDirectory/internal/highlight"
 	"github.com/njaal0/CLIFileDirectory/internal/paths"
 )
 
 const (
 	minPreviewWidth = 70 // below this terminal width the preview pane is hidden
-	sizeColWidth    = 8
+	sizeColWidth    = 9  // fits "1023.9 MB"
+	folderColWidth  = 11 // fits "1023.9 GB+" and a space
 	dateColWidth    = 12
 )
 
@@ -93,7 +96,7 @@ func (m *Model) viewHeader(width int) string {
 	if hidden > 0 {
 		counts += fmt.Sprintf(" · %d hidden", hidden)
 	}
-	right := footerStyle.Render(counts) + " " + badgeStyle.Render("sort: "+m.sortMode.String())
+	right := footerStyle.Render(counts) + " " + badgeStyle.Render("sort: "+m.sortLabel())
 	if m.filter != "" {
 		right = badgeStyle.Render("filter: "+paths.Printable(m.filter)) + " " + right
 	}
@@ -127,6 +130,19 @@ func (m *Model) viewHeader(width int) string {
 	return left + spaces(width-ansi.StringWidth(left)-ansi.StringWidth(right)) + right
 }
 
+// sortLabel shows the direction only when it's reversed. Names then go down
+// from z, while dates and sizes go up from the oldest and smallest. An arrow
+// leaves more room for the path than a word would.
+func (m *Model) sortLabel() string {
+	switch {
+	case !m.reversed:
+		return m.sortMode.String()
+	case m.sortMode == fs.SortName:
+		return m.sortMode.String() + " ↓"
+	}
+	return m.sortMode.String() + " ↑"
+}
+
 func separator(listW, previewW int, junction string) string {
 	if previewW == 0 {
 		return separatorStyle.Render(strings.Repeat("─", listW))
@@ -157,9 +173,13 @@ func (m *Model) listLines(width, rows int) []string {
 
 	showSize := width >= 34
 	showDate := width >= 56
+	sizeW := sizeColWidth
+	if m.sizes.shown {
+		sizeW = folderColWidth
+	}
 	metaW := 0
 	if showSize {
-		metaW += sizeColWidth
+		metaW += sizeW
 	}
 	if showDate {
 		metaW += 2 + dateColWidth
@@ -199,11 +219,11 @@ func (m *Model) listLines(width, rows int) []string {
 
 		meta := ""
 		if showSize {
-			size := ""
+			size := m.folderSizeText(e)
 			if !e.IsDir {
-				size = humanSize(e.Size)
+				size = fs.FormatSize(e.Size)
 			}
-			meta += fmt.Sprintf("%*s", sizeColWidth, size)
+			meta += fmt.Sprintf("%*s", sizeW, size)
 		}
 		if showDate {
 			meta += "  " + fmt.Sprintf("%-*s", dateColWidth, formatTime(e.ModTime))
@@ -321,7 +341,7 @@ func (m *Model) previewLines(width, rows int) []string {
 
 		case previewText:
 			start, end, pos := m.previewWindow()
-			add(" " + footerStyle.Render(fit(humanSize(e.Size)+" · "+formatTime(e.ModTime)+pos, inner)) + " ")
+			add(" " + footerStyle.Render(fit(fs.FormatSize(e.Size)+" · "+formatTime(e.ModTime)+pos, inner)) + " ")
 			add(spaces(width))
 			if len(p.lines) == 1 && p.lines[0] == "" {
 				add(" " + footerStyle.Render(fit("empty file", inner)) + " ")
@@ -334,11 +354,15 @@ func (m *Model) previewLines(width, rows int) []string {
 				if p.spans != nil {
 					text = renderSpans(p.spans[i], textW)
 				}
-				add(" " + lineNoStyle.Render(fmt.Sprintf("%*d ", digits, i+1)) + text + " ")
+				number := lineNoStyle
+				if i+1 == m.preview.line {
+					number = keyStyle
+				}
+				add(" " + number.Render(fmt.Sprintf("%*d ", digits, i+1)) + text + " ")
 			}
 
 		case previewBinary:
-			add(" " + footerStyle.Render(fit(humanSize(e.Size)+" · "+formatTime(e.ModTime), inner)) + " ")
+			add(" " + footerStyle.Render(fit(fs.FormatSize(e.Size)+" · "+formatTime(e.ModTime), inner)) + " ")
 			add(spaces(width))
 			add(" " + footerStyle.Render(fit("binary file · press o to open", inner)) + " ")
 
@@ -387,7 +411,7 @@ func renderSpans(spans []highlight.Span, width int) string {
 func (m *Model) viewStatus(width int) string {
 	left := ""
 	if m.picking() {
-		left = m.pickerStatus()
+		left = m.pickerStatus(width)
 	} else if e, ok := m.selected(); ok {
 		left = infoStyle.Render(fmt.Sprintf(" %d/%d", m.SelectedIdx+1, len(m.Entries)))
 		if len(m.marks) > 0 {
@@ -395,7 +419,9 @@ func (m *Model) viewStatus(width int) string {
 		}
 		meta := "  " + e.Mode.String()
 		if !e.IsDir {
-			meta += "  " + humanSize(e.Size)
+			meta += "  " + fs.FormatSize(e.Size)
+		} else if size := m.folderSizeText(e); size != "" {
+			meta += "  " + size
 		}
 		meta += "  " + formatTime(e.ModTime)
 		left += footerStyle.Render(meta)
@@ -407,22 +433,33 @@ func (m *Model) viewStatus(width int) string {
 	}
 
 	message := paths.Printable(m.message)
-	if message == "" && m.job != nil {
-		message = m.job.progress()
-	}
 	if m.loading != nil {
 		message = m.loading.progress()
 	}
 	right := ""
-	if message != "" {
+	if message == "" && m.task == nil && m.job == nil && m.countingSizes() && !m.picking() {
+		// Only if there's room, as it's less important than what's on the left.
+		note := "adding up folder sizes…"
+		if ansi.StringWidth(left)+2+ansi.StringWidth(note) <= width {
+			right = infoStyle.Render(note) + " "
+		}
+	}
+	if message != "" || m.task != nil || m.job != nil {
 		style := infoStyle
-		if m.messageErr && m.loading == nil {
+		if m.messageErr && m.loading == nil && m.task == nil {
 			style = errorStyle
 		}
 		msgW := width - ansi.StringWidth(left) - 2
-		if msgW < width/2 {
+		// What went wrong matters more than details about the item.
+		if msgW < width/2 || m.messageErr && m.task == nil && ansi.StringWidth(message) > msgW {
 			left = ""
 			msgW = width - 2
+		}
+		switch { // these fit in the width by leaving out what matters least
+		case m.task != nil:
+			message = m.task.progress(msgW)
+		case message == "":
+			message = m.job.progress(msgW)
 		}
 		right = style.Render(ansi.Truncate(message, msgW, "…")) + " "
 	}
@@ -440,15 +477,22 @@ func (m *Model) viewFooter(width int) string {
 		return inputLabelStyle.Render(" "+label+" ") + m.input.view() + hint
 	}
 
+	submit := func(label, verb string) string {
+		if m.task != nil { // it can't be cancelled any more
+			return prompt(label, "esc stop waiting")
+		}
+		return prompt(label, "↵ "+verb+" · esc cancel")
+	}
+
 	switch m.mode {
 	case modeSearch:
 		return prompt("Search:", fmt.Sprintf("%d matches · ↵ keep filter · esc clear", len(m.Entries)))
 	case modeNewDir:
-		return prompt("New folder:", "↵ create · esc cancel")
+		return submit("New folder:", "create")
 	case modeNewFile:
-		return prompt("New file:", "↵ create · esc cancel")
+		return submit("New file:", "create")
 	case modeRename:
-		return prompt("Rename to:", "↵ rename · esc cancel")
+		return submit("Rename to:", "rename")
 	case modeConfirmDelete:
 		hint := footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · any other key cancels")
 		return errorStyle.Render(" "+paths.Printable(m.deletePrompt(width-1-ansi.StringWidth(hint)))) + hint
@@ -458,6 +502,19 @@ func (m *Model) viewFooter(width int) string {
 			hint += keyStyle.Render("s") + footerStyle.Render(" skip it · ")
 		}
 		return inputLabelStyle.Render(" "+paths.Printable(m.undoPrompt(width))) + hint + footerStyle.Render("any other key cancels")
+	case modeConfirmRename:
+		yes := footerStyle.Render("  ") + keyStyle.Render("y") + footerStyle.Render(" yes · ")
+		again := keyStyle.Render("e") + footerStyle.Render(" edit again · ")
+		cancel := footerStyle.Render("any other key cancels")
+		room := width - 1 - ansi.StringWidth(yes+cancel)
+		// The names matter more than the hint about e, which works anyway.
+		if left := room - ansi.StringWidth(again); left >= min(64, ansi.StringWidth(m.bulk.prompt(math.MaxInt))) {
+			room, yes = left, yes+again
+		}
+		return inputLabelStyle.Render(" "+paths.Printable(m.bulk.prompt(room))) + yes + cancel
+	case modeFixNames:
+		hint := footerStyle.Render(" · ") + keyStyle.Render("e") + footerStyle.Render(" edit again · any other key cancels")
+		return errorStyle.Render(" "+paths.Printable(m.badNames.shorten(max(8, width-1-ansi.StringWidth(hint))))) + hint
 	case modeHelp:
 		if m.maxHelpOffset() > 0 {
 			return footerStyle.Render(" ↑↓ scroll · any other key closes help")
@@ -467,6 +524,8 @@ func (m *Model) viewFooter(width int) string {
 		return prompt("Jump to:", "↵ open · ctrl+x remove from list · esc cancel")
 	case modeFind:
 		return prompt("Find:", "↵ open · esc cancel")
+	case modeFindText:
+		return prompt("Search text:", "↵ open · esc cancel")
 	}
 
 	hints := append(m.contextHints(), [][2]string{
@@ -480,8 +539,8 @@ func (m *Model) viewFooter(width int) string {
 		hints = append(hints, [2]string{"u", "undo"})
 	}
 	hints = append(hints, [][2]string{
-		{"b", "bookmark"}, {"-", "back"}, {"n", "folder"}, {"f", "file"},
-		{"r", "rename"}, {"e", "edit"}, {".", "hidden"}, {"s", "sort"},
+		{"T", "find text"}, {"b", "bookmark"}, {"-", "back"}, {"n", "folder"}, {"f", "file"},
+		{"r", "rename"}, {"e", "edit"}, {".", "hidden"}, {"s", "sort"}, {"z", "folder sizes"},
 	}...)
 	tail := []([2]string){{"?", "help"}, {"q", "cd & quit"}}
 
@@ -510,6 +569,12 @@ func (m *Model) viewFooter(width int) string {
 // contextHints are the keys that matter most right now. The one for esc
 // follows the same order as esc itself.
 func (m *Model) contextHints() [][2]string {
+	switch { // then esc is the only key that works
+	case m.task != nil:
+		return [][2]string{{"esc", "stop waiting"}}
+	case m.loading != nil:
+		return [][2]string{{"esc", "stop loading"}}
+	}
 	var hints [][2]string
 	n := len(m.marks)
 	if n > 0 {
@@ -533,11 +598,16 @@ func (m *Model) contextHints() [][2]string {
 		esc = "unselect"
 	case m.filter != "":
 		esc = "clear filter"
+	case m.countingSizes():
+		esc = "stop adding up"
 	case pasting > 0:
 		esc = "cancel paste"
 	}
 	if esc != "" {
 		hints = append(hints, [2]string{"esc", esc})
+	}
+	if n > 0 {
+		hints = append(hints, [2]string{"R", fmt.Sprintf("rename %d", n)})
 	}
 	return hints
 }
@@ -564,8 +634,11 @@ func helpContent(width, rows int) []string {
 		{"Find & view", [][2]string{
 			{"/", "filter by name (↵ keep, esc clear)"},
 			{"F", "find in subfolders"},
+			{"T", "search text in files below"},
 			{".", "show / hide hidden files"},
 			{"s", "cycle sort: name, modified, size"},
+			{"S", "reverse the sort order"},
+			{"z", "add up folder sizes (on/off)"},
 			{"J  K", "scroll the preview"},
 			{"ctrl+r", "refresh files and git status"},
 			{"M A ? !", "git: modified, added, new, conflict"},
@@ -577,12 +650,13 @@ func helpContent(width, rows int) []string {
 			{"n", "new folder"},
 			{"f", "new file"},
 			{"r", "rename"},
+			{"R", "rename several in $EDITOR"},
 			{"space  a", "select one / all"},
 			{"c  x", "copy / cut, then go to a folder"},
 			{"v", "paste here (never overwrites)"},
 			{"d", "move to Trash (asks first)"},
 			{"u", "undo move, rename or trash"},
-			{"esc", "stop copying, unselect or clear"},
+			{"esc", "stop, unselect or clear"},
 		}},
 		{"Quit", [][2]string{
 			{"q", "quit and cd into this folder"},
@@ -664,19 +738,6 @@ func plural(n int, word string) string {
 		return "1 " + word
 	}
 	return fmt.Sprintf("%d %ss", n, word)
-}
-
-func humanSize(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for v := n / unit; v >= unit; v /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
 func formatTime(t time.Time) string {

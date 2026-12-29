@@ -93,20 +93,51 @@ func (m *Model) finishLoad(result dirResult) {
 	if result.err != nil {
 		m.setError(result.err)
 	} else {
-		if load.path != m.CurrentPath {
-			m.filter = ""
-			m.marks = nil
-			m.git.status = git.Status{}
+		if selected, _ := m.selected(); load.path == m.CurrentPath && load.selectName == selected.Name {
+			load.selectName = nearest(m.Entries, m.SelectedIdx, result.entries)
 		}
-		m.git.stale = true
-		m.CurrentPath = load.path
-		m.all = result.entries
-		m.pruneMarks()
-		m.refreshVisible(load.selectName)
+		m.show(load.path, result.entries, load.selectName)
 	}
 	if load.then != nil {
 		load.then(result.err == nil)
 	}
+}
+
+// show lists entries as what's in path, which becomes the current folder.
+func (m *Model) show(path string, entries []fs.Entry, selectName string) {
+	if path != m.CurrentPath {
+		m.leaveSearch()
+		m.filter = ""
+		m.marks = nil
+		m.git.status = git.Status{}
+		m.clearSizes()
+	}
+	m.git.stale = true
+	m.CurrentPath = path
+	m.all = entries
+	m.pruneMarks()
+	m.checkSizes()
+	m.refreshVisible(selectName)
+}
+
+// nearest returns the name of list[i] if it's still among entries. If not, it
+// returns the closest one after it that is, or else the closest before it.
+func nearest(list []fs.Entry, i int, entries []fs.Entry) string {
+	exists := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		exists[e.Name] = true
+	}
+	for j := i; j < len(list); j++ {
+		if exists[list[j].Name] {
+			return list[j].Name
+		}
+	}
+	for j := min(i, len(list)) - 1; j >= 0; j-- {
+		if exists[list[j].Name] {
+			return list[j].Name
+		}
+	}
+	return ""
 }
 
 // updateLoading handles keys during a slow load. Most are ignored, since they
@@ -144,6 +175,9 @@ func (m *Model) syncRefresh() tea.Cmd {
 	if !m.refreshDue || m.mode != modeNormal || m.loading != nil {
 		return nil
 	}
+	if m.job != nil && m.job.renames() {
+		return nil // half-done renames would make the selection wrong
+	}
 	if m.refreshing == m.CurrentPath {
 		return nil // one at a time, so they don't pile up on a disk that doesn't respond
 	}
@@ -176,10 +210,12 @@ func (m *Model) dirRefreshed(msg dirRefreshedMsg) {
 
 	// Unlike when loading, keep the view as it is as far as possible.
 	before, _ := m.selected()
+	name := nearest(m.Entries, m.SelectedIdx, msg.result.entries)
 	m.all = msg.result.entries
 	m.pruneMarks()
+	m.checkSizes()
 	m.filterEntries()
-	if i := m.indexOf(before.Name); i >= 0 {
+	if i := m.indexOf(name); i >= 0 {
 		m.SelectedIdx = i
 	}
 	m.clampScroll()

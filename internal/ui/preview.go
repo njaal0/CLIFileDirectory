@@ -51,7 +51,14 @@ type previewState struct {
 	slow bool // the current load is taking a while
 
 	offset int                // how far it's scrolled
+	line   int                // marked, from 1, or 0
 	cancel context.CancelFunc // stops highlighting
+}
+
+// previewLine is a line to show once the preview of path has loaded.
+type previewLine struct {
+	path string
+	line int
 }
 
 type previewHighlightedMsg struct {
@@ -76,6 +83,7 @@ func (m *Model) previewFits() bool {
 func (m *Model) syncPreview() tea.Cmd {
 	e, ok := m.selected()
 	if !ok || !m.previewFits() {
+		m.goToLine = previewLine{}
 		if m.preview.path != "" {
 			m.invalidatePreview()
 		}
@@ -88,13 +96,16 @@ func (m *Model) syncPreview() tea.Cmd {
 
 	m.invalidatePreview()
 	m.preview.path = path
+	if m.goToLine.path != path {
+		m.goToLine = previewLine{}
+	}
 
 	// Copy what the load needs: it runs outside the update loop and must not
 	// touch the model.
-	id, isDir, showHidden, sortMode := m.preview.id, e.IsDir, m.showHidden, m.sortMode
+	id, isDir, showHidden, sortMode, reversed := m.preview.id, e.IsDir, m.showHidden, m.sortMode, m.reversed
 	return tea.Batch(
 		func() tea.Msg {
-			return previewLoadedMsg{id, loadPreview(path, isDir, showHidden, sortMode)}
+			return previewLoadedMsg{id, loadPreview(path, isDir, showHidden, sortMode, reversed)}
 		},
 		tea.Tick(previewSlowAfter, func(time.Time) tea.Msg { return previewSlowMsg{id} }),
 	)
@@ -107,8 +118,14 @@ func (m *Model) previewLoaded(msg previewLoadedMsg) tea.Cmd {
 		return nil
 	}
 	m.preview.data = msg.data
+	line := m.goToLine.line
+	m.goToLine = previewLine{}
 	if msg.data.kind != previewText {
 		return nil
+	}
+	if line > 0 {
+		m.preview.line = line
+		m.scrollPreview(line - 1 - m.previewRows()/3) // with some of what's before it
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), highlightTimeout)
 	m.preview.cancel = cancel
@@ -161,7 +178,7 @@ func (m *Model) invalidatePreview() {
 	m.preview = previewState{id: m.preview.id + 1}
 }
 
-func loadPreview(path string, isDir, showHidden bool, sortMode fs.SortMode) preview {
+func loadPreview(path string, isDir, showHidden bool, sortMode fs.SortMode, reversed bool) preview {
 	if isDir {
 		entries, err := fs.ListEntries(path)
 		if err != nil {
@@ -173,7 +190,7 @@ func loadPreview(path string, isDir, showHidden bool, sortMode fs.SortMode) prev
 				visible = append(visible, c)
 			}
 		}
-		fs.Sort(visible, sortMode)
+		fs.Sort(visible, sortMode, reversed)
 		return preview{kind: previewDir, entries: visible}
 	}
 

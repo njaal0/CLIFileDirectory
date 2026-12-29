@@ -3,7 +3,7 @@ package ui
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
+	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -70,6 +70,9 @@ func (m *Model) undoPrompt(width int) string {
 
 	switch step.kind {
 	case undoRename:
+		if len(step.moves) > 1 {
+			return fmt.Sprintf("Rename %s back to what they were called?", what)
+		}
 		return fmt.Sprintf("Rename %s back to “%s”?", what, short(filepath.Base(first.From)))
 	case undoTrash:
 		return fmt.Sprintf("Restore %s to %s?", what, dir)
@@ -90,7 +93,12 @@ func (m *Model) updateConfirmUndo(msg tea.KeyMsg) tea.Cmd {
 		for _, move := range step.moves {
 			job.srcs = append(job.srcs, move.To)
 		}
-		job.transfer = fs.StartRestore(step.moves)
+		if step.kind == undoRename {
+			m.trackRenames(job)
+			job.transfer = fs.StartRestoreNames(step.moves)
+		} else {
+			job.transfer = fs.StartRestore(step.moves)
+		}
 		m.job = job
 		return transferTick()
 
@@ -109,15 +117,19 @@ func (m *Model) finishUndo(job *transferJob) {
 	var restored []string
 	var failed []failure
 	handled := map[string]bool{} // by where it was before undoing
-	here := m.CurrentPath
+	stuck := map[string]string{} // temporary names, by the same
+	moved := map[string]string{} // where each is now, by the same
 	for _, r := range job.status.Results {
 		if r.Dst != "" {
+			moved[r.Src] = r.Dst
+			if job.undo.kind == undoRename && r.Err != nil {
+				stuck[r.Src] = r.Dst
+				// Goes first, since the user has to know about it.
+				failed = append([]failure{{filepath.Base(r.Src), r.Err}}, failed...)
+				continue
+			}
 			handled[r.Src] = true
 			restored = append(restored, r.Dst)
-			// If we're in a folder that was moved, follow it.
-			if rest, ok := strings.CutPrefix(here, r.Src); ok && (rest == "" || rest[0] == filepath.Separator) {
-				here = r.Dst + rest
-			}
 		}
 		if r.Err != nil {
 			failed = append(failed, failure{filepath.Base(r.Src), r.Err})
@@ -128,6 +140,9 @@ func (m *Model) finishUndo(job *transferJob) {
 	left := undoStep{kind: job.undo.kind, failed: len(failed) > 0}
 	for _, move := range job.undo.moves {
 		if !handled[move.To] {
+			if temporary, ok := stuck[move.To]; ok {
+				move.To = temporary
+			}
 			left.moves = append(left.moves, move)
 		}
 	}
@@ -135,10 +150,18 @@ func (m *Model) finishUndo(job *transferJob) {
 		m.undo = append(m.undo, left)
 	}
 
+	cursor, followed := "", false
+	if job.undo.kind == undoRename {
+		cursor, followed = m.followRenames(job, moved)
+	}
+	// Not waiting for the disk first means that we never stay in a folder
+	// that's gone, even if the user stops the load.
+	m.follow(afterRenames(m.CurrentPath, moved))
 	switch {
-	case here != m.CurrentPath:
-		selected, _ := m.selected()
-		m.loadDir(here, selected.Name, nil)
+	case followed && m.mode == modeNormal:
+		m.reveal(cursor)
+	case job.undo.kind == undoRename && len(job.undo.moves) > 1:
+		m.reload(cursor)
 	case m.mode == modeNormal && m.location() == job.start &&
 		len(restored) > 0 && filepath.Dir(restored[0]) == m.CurrentPath:
 		m.reveal(filepath.Base(restored[0]))
@@ -156,6 +179,9 @@ func (m *Model) finishUndo(job *transferJob) {
 		switch job.undo.kind {
 		case undoRename:
 			msg = "renamed back to " + names[0]
+			if len(names) > 1 {
+				msg = "renamed " + describe(names) + " back"
+			}
 		case undoTrash:
 			msg = "restored " + describe(names) + " to " + dir
 		default:
@@ -168,27 +194,63 @@ func (m *Model) finishUndo(job *transferJob) {
 	m.report(msg, failed)
 }
 
-// findUndo returns the original paths of the moves that brought the file to
-// path, if it's still the same file.
-func (m *Model) findUndo(path string) map[string]bool {
-	from := map[string]bool{}
-	for _, step := range m.undo {
-		for _, move := range step.moves {
-			if move.To == path && move.Matches() {
-				from[move.From] = true
-			}
-		}
+// undoMoves returns a copy of the moves in each step, newest first.
+func (m *Model) undoMoves() [][]fs.Moved {
+	var out [][]fs.Moved
+	for _, step := range slices.Backward(m.undo) {
+		out = append(out, slices.Clone(step.moves))
 	}
-	return from
+	return out
 }
 
-// updateUndo makes the moves from findUndo recognize the file at path after
-// the user has edited it.
-func (m *Model) updateUndo(path string, from map[string]bool) {
+// findUndo returns those of the moves in steps, from undoMoves, that were of
+// the file that's now at path. It reads the disk.
+//
+// The file is followed back to where it was before each step. Looking only for
+// the same file isn't enough, since a hard link to it has moves of its own.
+func findUndo(steps [][]fs.Moved, path string) []fs.Moved {
+	var same []fs.Moved
+	was := path
+	for _, moves := range steps {
+		for _, move := range moves {
+			rest, ok := inside(was, move.To)
+			now := move
+			now.To = path
+			if !ok || rest == "" && !now.Matches() {
+				continue
+			}
+			if rest == "" { // otherwise it's a folder that the file was in
+				same = append(same, move)
+			}
+			was = move.From + rest
+			break
+		}
+	}
+	return same
+}
+
+// updateMoves makes the moves from findUndo recognize the file at path after
+// the user has edited it. It reads the disk, and returns the new moves by the
+// old ones.
+func updateMoves(moves []fs.Moved, path string) map[fs.Moved]fs.Moved {
+	updated := map[fs.Moved]fs.Moved{}
+	for _, move := range moves {
+		now := move
+		now.To = path // it can have been moved again since this move
+		now = now.Updated()
+		now.To = move.To
+		updated[move] = now
+	}
+	return updated
+}
+
+// updateUndo replaces moves with those from updateMoves. Two moves are never
+// equal, even if their paths are, since each has its own record of the file.
+func (m *Model) updateUndo(updated map[fs.Moved]fs.Moved) {
 	for _, step := range m.undo {
 		for i, move := range step.moves {
-			if move.To == path && from[move.From] {
-				step.moves[i] = move.Updated()
+			if now, ok := updated[move]; ok {
+				step.moves[i] = now
 			}
 		}
 	}

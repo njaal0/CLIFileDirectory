@@ -3,11 +3,13 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/njaal0/CLIFileDirectory/internal/fs"
 )
 
 func tempTrash(t *testing.T) {
@@ -208,5 +210,148 @@ func TestUndoQuestionShowsKeysOnNarrowScreens(t *testing.T) {
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
 	if last := lines[len(lines)-1]; !strings.Contains(last, "y yes") || ansi.StringWidth(last) > 80 {
 		t.Errorf("got %q", last)
+	}
+}
+
+func TestUndoStaysOutOfAFolderThatIsGone(t *testing.T) {
+	for _, kind := range []string{"rename", "move"} {
+		m, dir := newTestModel(t, 0)
+		os.MkdirAll(filepath.Join(dir, "sub", "inner"), 0755)
+		os.Mkdir(filepath.Join(dir, "other"), 0755)
+		m.reload("sub")
+		now := filepath.Join(dir, "moved")
+		if kind == "rename" {
+			rename(m, "moved")
+		} else {
+			now = filepath.Join(dir, "other", "sub")
+			m.Update(keys("x"))
+			m.navigate(filepath.Join(dir, "other"), "")
+			m.Update(keys("v"))
+			finishJob(t, m)
+		}
+		m.navigate(now, "")
+		m.mark("inner")
+
+		respond := slowDisk(t)
+		undo(t, m)
+		if m.loading == nil {
+			t.Fatal("not loading")
+		}
+		press(m, tea.KeyEsc)
+		if want := filepath.Join(dir, "sub"); m.CurrentPath != want || !there(m.CurrentPath) || selectedName(m) != "inner" || !m.marks["inner"] {
+			t.Errorf("%s: in %s on %q, want %s", kind, m.CurrentPath, selectedName(m), want)
+		}
+		respond()
+		listEntries = fs.ListEntries
+	}
+}
+
+// Swapping twice gives two steps with the same paths for different files.
+func TestEditingAfterSwappingTwice(t *testing.T) {
+	m, dir := newTestModel(t, 0)
+	label(dir, "a", "b")
+	m.reload("a")
+	bulkRenameTo(t, m, "sub\nb\na\n")
+	bulkRenameTo(t, m, "sub\nb\na\n")
+	m.reload("a")
+	path := filepath.Join(dir, "a")
+	for _, step := range m.undo {
+		if !slices.ContainsFunc(step.moves, func(move fs.Moved) bool { return move.To == path }) {
+			t.Fatalf("steps %+v", m.undo)
+		}
+	}
+	same := findUndo(m.undoMoves(), path)
+	if len(same) != 2 || same[0].From == same[1].From {
+		t.Fatalf("moves %+v", same)
+	}
+
+	// A step that's added while the editor is open doesn't matter.
+	m.undo = append([]undoStep{{kind: undoRename, moves: []fs.Moved{fs.RecordMove(path+"0", path)}}}, m.undo...)
+	os.WriteFile(path, []byte("a, edited"), 0644)
+	m.Update(editorDoneMsg{path, nil, same})
+	m.undo = m.undo[1:]
+
+	undo(t, m)
+	if holds(dir, "a") != "b" || holds(dir, "b") != "a, edited" {
+		t.Errorf("the second swap wasn't undone, msg %q", m.message)
+	}
+	undo(t, m)
+	if holds(dir, "a") != "a, edited" || holds(dir, "b") != "b" || len(m.undo) != 0 {
+		t.Errorf("the first swap wasn't undone, msg %q", m.message)
+	}
+}
+
+// replaceFile saves like many editors do, with a new file.
+const replaceFile = `f() { echo edited > "$1.new" && mv "$1.new" "$1"; }; f`
+
+func TestUndoingSeveralRenamesAfterEditorReplacesFile(t *testing.T) {
+	needSh(t)
+	m, dir := newTestModel(t, 1)
+	m.reload("file00.txt")
+	rename(m, "b.txt")
+	rename(m, "c.txt")
+	runEditor(m, replaceFile)
+	undo(t, m)
+	undo(t, m)
+	if holds(dir, "file00.txt") != "edited\n" || len(m.undo) != 0 {
+		t.Errorf("not undone, msg %q", m.message)
+	}
+}
+
+func TestUndoingTwoSwapsAfterEditorReplacesFile(t *testing.T) {
+	needSh(t)
+	m, dir := newTestModel(t, 0)
+	label(dir, "a", "b")
+	m.reload("a")
+	bulkRenameTo(t, m, "sub\nb\na\n")
+	bulkRenameTo(t, m, "sub\nb\na\n")
+	m.reload("a")
+	runEditor(m, replaceFile)
+	undo(t, m)
+	if holds(dir, "a") != "b" || holds(dir, "b") != "edited\n" {
+		t.Errorf("the second swap wasn't undone, msg %q", m.message)
+	}
+	undo(t, m)
+	if holds(dir, "a") != "edited\n" || holds(dir, "b") != "b" || len(m.undo) != 0 {
+		t.Errorf("the first swap wasn't undone, msg %q", m.message)
+	}
+}
+
+// The file is also followed through a rename of the folder it's in.
+func TestUndoAfterEditingInARenamedFolder(t *testing.T) {
+	needSh(t)
+	m, dir := newTestModel(t, 0)
+	sub := filepath.Join(dir, "sub")
+	label(sub, "a")
+	m.navigate(sub, "a")
+	rename(m, "b")
+	m.navigate(dir, "sub")
+	rename(m, "moved")
+	m.navigate(filepath.Join(dir, "moved"), "b")
+	runEditor(m, replaceFile)
+	undo(t, m)
+	undo(t, m)
+	if holds(sub, "a") != "edited\n" {
+		t.Errorf("not undone, msg %q", m.message)
+	}
+}
+
+// Hard links are one file, but an editor only replaces one of them.
+func TestEditingAHardLinkLeavesTheOtherAlone(t *testing.T) {
+	needSh(t)
+	m, dir := newTestModel(t, 0)
+	label(dir, "a")
+	if err := os.Link(filepath.Join(dir, "a"), filepath.Join(dir, "b")); err != nil {
+		t.Skip("hard links not supported:", err)
+	}
+	m.reload("a")
+	rename(m, "x")
+	m.reload("b")
+	rename(m, "y")
+	runEditor(m, replaceFile)
+	undo(t, m)
+	undo(t, m)
+	if holds(dir, "a") != "a" || holds(dir, "b") != "edited\n" {
+		t.Errorf("not undone, msg %q", m.message)
 	}
 }

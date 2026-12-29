@@ -141,7 +141,7 @@ func TestViewFitsTerminal(t *testing.T) {
 	m, _ := newTestModel(t, 40)
 	for _, size := range [][2]int{{120, 30}, {80, 24}, {60, 15}, {30, 8}} {
 		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		for _, mode := range []mode{modeNormal, modeHelp, modeSearch, modeJump, modeFind} {
+		for _, mode := range []mode{modeNormal, modeHelp, modeSearch, modeJump, modeFind, modeFindText} {
 			m.mode = mode
 			lines := strings.Split(m.View(), "\n")
 			if len(lines) != size[1] {
@@ -272,5 +272,88 @@ func TestSearchFindsDecomposedNames(t *testing.T) {
 			t.Errorf("find %q: got %+v", query, item)
 		}
 		m.closePicker()
+	}
+}
+
+func TestReverseSorting(t *testing.T) {
+	m, dir := newTestModel(t, 2)
+	os.WriteFile(filepath.Join(dir, "file00.txt"), []byte("the largest"+strings.Repeat("!", 100)), 0644)
+	os.Mkdir(filepath.Join(dir, "another"), 0755)
+	for _, name := range []string{"a", "b", "inner/"} {
+		if path := filepath.Join(dir, "sub", name); strings.HasSuffix(name, "/") {
+			os.Mkdir(path, 0755)
+		} else {
+			os.WriteFile(path, nil, 0644)
+		}
+	}
+	m.reload("file01.txt")
+	check := func(key, order, badge, message string) {
+		t.Helper()
+		m.Update(keys(key))
+		got := ""
+		for _, e := range m.Entries {
+			got += e.Name + " "
+		}
+		if got != order || m.message != message || selectedName(m) != "file01.txt" {
+			t.Errorf("%s: got %s, cursor on %q, msg %q", key, got, selectedName(m), m.message)
+		}
+		if v := ansi.Strip(m.viewHeader(200)); !strings.Contains(v, " "+badge+" ") {
+			t.Errorf("%s: %q not in %q", key, badge, v)
+		}
+	}
+	check("S", "sub another file01.txt file00.txt ", "sort: name ↓", "sorted by name, reversed")
+
+	names := ""
+	for _, e := range loadPreview(filepath.Join(dir, "sub"), true, false, m.sortMode, m.reversed).entries {
+		names += e.Name + " "
+	}
+	if names != "inner b a " {
+		t.Errorf("preview has %s", names)
+	}
+
+	m.Update(keys("s")) // keeps the direction
+	if v := ansi.Strip(m.viewHeader(200)); !m.reversed || !strings.Contains(v, "sort: modified ↑") {
+		t.Errorf("header %q", v)
+	}
+	check("s", "sub another file01.txt file00.txt ", "sort: size ↑", "sorted by size, reversed")
+	if again := NewModel(dir, m.store); !again.reversed || again.sortMode != fs.SortSize || again.Entries[0].Name != "sub" {
+		t.Errorf("not remembered: %v, %s", again.reversed, again.sortMode)
+	}
+	check("S", "another sub file00.txt file01.txt ", "sort: size", "sorted by size")
+	if again := NewModel(dir, m.store); again.reversed {
+		t.Error("still reversed in the next run")
+	}
+}
+
+func TestReversingUpdatesTheFolderPreview(t *testing.T) {
+	m, _ := newTestModel(t, 1)
+	m.syncPreview()
+	id := m.preview.id
+	m.handle(keys("S"))
+	if m.syncPreview() == nil || m.preview.id == id {
+		t.Error("preview not loaded again")
+	}
+}
+
+func TestCapitalSIsTextInPrompts(t *testing.T) {
+	m, _ := newTestModel(t, 1)
+	for _, key := range []string{"/", "n", "f", "r", "tab", "F"} {
+		if key == "tab" {
+			press(m, tea.KeyTab)
+		} else {
+			m.Update(keys(key))
+		}
+		m.input.set("")
+		m.Update(keys("S"))
+		if m.input.String() != "S" || m.reversed {
+			t.Errorf("%s: input %q, reversed %v", key, m.input.String(), m.reversed)
+		}
+		press(m, tea.KeyEsc)
+	}
+}
+
+func TestHelpMentionsReversing(t *testing.T) {
+	if help := ansi.Strip(strings.Join(helpContent(100, 100), "\n")); !strings.Contains(help, "S             reverse the sort order") {
+		t.Errorf("got:\n%s", help)
 	}
 }

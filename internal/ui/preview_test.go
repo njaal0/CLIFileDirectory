@@ -19,7 +19,7 @@ func showPreview(t *testing.T, m *Model, name string) {
 	m.reload(name)
 	m.syncPreview()
 	e, _ := m.selected()
-	data := loadPreview(filepath.Join(m.CurrentPath, name), e.IsDir, m.showHidden, m.sortMode)
+	data := loadPreview(filepath.Join(m.CurrentPath, name), e.IsDir, m.showHidden, m.sortMode, m.reversed)
 	if cmd := m.previewLoaded(previewLoadedMsg{m.preview.id, data}); cmd != nil {
 		m.Update(cmd())
 	}

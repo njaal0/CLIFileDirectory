@@ -91,8 +91,23 @@ func ListEntries(path string) ([]Entry, error) {
 
 // Sort orders entries in place: directories first, then by the given mode.
 // Folders are sorted by name when sorting by size, since the size of a folder
-// itself says nothing about what's in it.
-func Sort(entries []Entry, mode SortMode) {
+// itself says nothing about what's in it. reverse turns the order around, but
+// directories still come first.
+func Sort(entries []Entry, mode SortMode, reverse bool) { SortFolders(entries, mode, reverse, nil) }
+
+// SortFolders is Sort for when it's known how much is in the folders. sizes
+// has that by name, and is used when sorting by size. Folders that aren't in it
+// count as the smallest. If it's nil, folders are sorted by name.
+func SortFolders(entries []Entry, mode SortMode, reverse bool, sizes map[string]int64) {
+	size := func(e Entry) int64 {
+		if !e.IsDir {
+			return e.Size
+		}
+		if n, ok := sizes[e.Name]; ok {
+			return n
+		}
+		return -1
+	}
 	folded := make(map[string]string, len(entries))
 	for _, e := range entries {
 		folded[e.Name] = paths.Fold(e.Name)
@@ -102,14 +117,17 @@ func Sort(entries []Entry, mode SortMode) {
 		if a.IsDir != b.IsDir {
 			return a.IsDir
 		}
+		if reverse {
+			a, b = b, a
+		}
 		switch mode {
 		case SortModified:
 			if !a.ModTime.Equal(b.ModTime) {
 				return a.ModTime.After(b.ModTime)
 			}
 		case SortSize:
-			if !a.IsDir && a.Size != b.Size {
-				return a.Size > b.Size
+			if sizeA, sizeB := size(a), size(b); sizeA != sizeB {
+				return sizeA > sizeB
 			}
 		}
 		return naturalLess(folded[a.Name], folded[b.Name])

@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
 	"github.com/njaal0/CLIFileDirectory/internal/fuzzy"
+	"github.com/njaal0/CLIFileDirectory/internal/git"
 	"github.com/njaal0/CLIFileDirectory/internal/paths"
 )
 
@@ -22,18 +25,21 @@ const (
 	findInterval = 100 * time.Millisecond // how often new results are shown
 )
 
-// picker is the searchable list behind both "jump" (saved folders) and "find"
-// (everything below the current folder).
+// picker is the searchable list behind "jump" (saved folders), "find"
+// (everything below the current folder) and the search for text in files.
 type picker struct {
 	items   []pickItem
 	matches []pickMatch
 	sel     int
 	offset  int
 
+	id int // identifies the latest search; messages from older ones are dropped
+
 	// Only used by find.
-	id     int // identifies the latest search; messages from older ones are dropped
 	finder *fs.Finder
 	status fs.FindStatus
+
+	text textSearch
 }
 
 type pickItem struct {
@@ -42,6 +48,11 @@ type pickItem struct {
 	folded     []rune
 	isDir      bool
 	bookmarked bool
+
+	// Only used by the search for text.
+	line      int
+	text      string
+	positions []int // matching runes in text
 }
 
 type pickMatch struct {
@@ -57,7 +68,10 @@ func newPickItem(path, label string, isDir bool) pickItem {
 	return pickItem{path: path, label: label, folded: fuzzy.Fold(label), isDir: isDir}
 }
 
-func (m *Model) picking() bool { return m.mode == modeJump || m.mode == modeFind }
+func (m *Model) picking() bool { return m.mode == modeJump || m.searching() }
+
+// searching reports whether the list is about what's below the current folder.
+func (m *Model) searching() bool { return m.mode == modeFind || m.mode == modeFindText }
 
 // ── opening and closing ─────────────────────────────────────────────────
 
@@ -92,9 +106,36 @@ func (m *Model) startFind() tea.Cmd {
 	m.input.set("")
 	m.picker = picker{
 		id:     m.picker.id + 1,
-		finder: fs.StartFind(m.CurrentPath, m.showHidden, findLimit),
+		finder: fs.StartFind(m.CurrentPath, m.showHidden, findLimit, gitIgnored),
 	}
 	return m.findTick()
+}
+
+// gitIgnored returns what git ignores below dir. If git can't tell, for
+// instance because it isn't installed, everything is searched.
+//
+// The home folder can be a repository for config files that ignores everything
+// else, which is just what people look for there.
+func gitIgnored(ctx context.Context, dir string) map[string]bool {
+	if isHome(dir) {
+		return nil
+	}
+	ignored, err := git.Ignored(ctx, dir)
+	if err != nil {
+		return nil
+	}
+	return ignored
+}
+
+// isHome compares the folders themselves, since one can have several spellings.
+func isHome(dir string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	a, errA := os.Stat(home)
+	b, errB := os.Stat(dir)
+	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
 func (m *Model) findTick() tea.Cmd {
@@ -103,11 +144,27 @@ func (m *Model) findTick() tea.Cmd {
 }
 
 func (m *Model) closePicker() {
-	if m.picker.finder != nil {
-		m.picker.finder.Stop()
-	}
+	m.picker.stop()
 	m.picker = picker{id: m.picker.id + 1}
 	m.mode = modeNormal
+}
+
+// stop ends a search that's still running.
+func (p *picker) stop() {
+	if p.finder != nil {
+		p.finder.Stop()
+	}
+	if p.text.searcher != nil {
+		p.text.searcher.Stop()
+	}
+}
+
+// leaveSearch closes a search when the current folder changes, since what it
+// has found is in the old place.
+func (m *Model) leaveSearch() {
+	if m.searching() {
+		m.closePicker()
+	}
 }
 
 // ── updating ────────────────────────────────────────────────────────────
@@ -191,7 +248,7 @@ func (m *Model) picked() (pickItem, bool) {
 	return p.items[p.matches[p.sel].item], true
 }
 
-func (m *Model) updatePicker(msg tea.KeyMsg) {
+func (m *Model) updatePicker(msg tea.KeyMsg) tea.Cmd {
 	m.clearMessage()
 	p := &m.picker
 
@@ -199,6 +256,9 @@ func (m *Model) updatePicker(msg tea.KeyMsg) {
 	case "esc":
 		m.closePicker()
 	case "enter":
+		if m.mode == modeFindText && p.text.searcher == nil {
+			return m.searchText()
+		}
 		m.openPicked()
 	case "up", "ctrl+p":
 		p.sel--
@@ -217,10 +277,15 @@ func (m *Model) updatePicker(msg tea.KeyMsg) {
 			m.forgetPicked()
 		}
 	default:
-		if m.input.handle(msg) {
-			m.filterPicker()
+		if !m.input.handle(msg) {
+			break
 		}
+		if m.mode == modeFindText {
+			return m.textTyped()
+		}
+		m.filterPicker()
 	}
+	return nil
 }
 
 // openPicked goes into the chosen folder, or to the chosen file. If that
@@ -246,6 +311,8 @@ func (m *Model) openPicked() {
 		}
 		if e, _ := m.selected(); name != "" && e.Name != name {
 			m.setError(errors.New(name + " no longer exists"))
+		} else if item.line > 0 {
+			m.goToLine = previewLine{item.path, item.line}
 		}
 	})
 }
@@ -293,6 +360,8 @@ func (m *Model) pickerLines(width, rows int) []string {
 	if len(p.matches) == 0 {
 		msg := "nothing found"
 		switch {
+		case m.mode == modeFindText:
+			msg = m.textSearchHint()
 		case m.input.String() != "":
 			msg = "no matches for “" + paths.Printable(m.input.String()) + "”"
 		case m.mode == modeJump:
@@ -311,6 +380,10 @@ func (m *Model) pickerLines(width, rows int) []string {
 		}
 		match := p.matches[i]
 		item := p.items[match.item]
+		if m.mode == modeFindText {
+			lines[row] = p.textLine(item, i == p.sel, width)
+			continue
+		}
 
 		label := item.label
 		base, hit := fileStyle, matchStyle
@@ -376,8 +449,11 @@ func renderLabel(label string, positions []int, width int, base, hit lipgloss.St
 }
 
 // pickerStatus is the left side of the status bar while picking.
-func (m *Model) pickerStatus() string {
+func (m *Model) pickerStatus(width int) string {
 	p := &m.picker
+	if m.mode == modeFindText {
+		return p.textStatus(width)
+	}
 	pos := 0
 	if len(p.matches) > 0 {
 		pos = p.sel + 1
@@ -394,6 +470,9 @@ func (m *Model) pickerStatus() string {
 	}
 	if p.status.Unreadable > 0 {
 		info += " · " + plural(p.status.Unreadable, "unreadable folder")
+	}
+	if p.status.Ignored {
+		info += " · ignored files left out"
 	}
 	return left + footerStyle.Render(info)
 }
