@@ -16,7 +16,7 @@ import (
 // runEditor edits the current file without a terminal.
 func runEditor(m *Model, editor string) {
 	path := m.selectedPath()
-	undoFrom := m.findUndo(path)
+	undoFrom := findUndo(m.movesTo(path))
 	err := editorFor(editor, path).Run()
 	m.Update(editorDoneMsg{path, err, undoFrom})
 }

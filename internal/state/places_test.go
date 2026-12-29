@@ -128,6 +128,16 @@ func TestSettings(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 
+	// Files from before a setting was added still work.
+	os.WriteFile(s.settingsPath(), []byte(`{"show_hidden": true, "sort": "size"}`), 0600)
+	if got, err := s.LoadSettings(); err != nil || got != (Settings{ShowHidden: true, Sort: "size"}) {
+		t.Errorf("old file: %+v, %v", got, err)
+	}
+	s.UpdateSettings(func(x *Settings) { x.SortReversed = true })
+	if got, _ := s.LoadSettings(); got != (Settings{ShowHidden: true, Sort: "size", SortReversed: true}) {
+		t.Errorf("got %+v", got)
+	}
+
 	os.WriteFile(s.settingsPath(), []byte("{oops"), 0600)
 	if s.UpdateSettings(func(x *Settings) { x.Sort = "name" }) == nil {
 		t.Error("expected an error for a damaged file")

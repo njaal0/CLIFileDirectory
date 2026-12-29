@@ -201,7 +201,7 @@ func TestSortPutsDirsFirst(t *testing.T) {
 	}
 	for mode, want := range map[SortMode]string{SortName: "zAb", SortModified: "zbA", SortSize: "zAb"} {
 		es := entries()
-		Sort(es, mode)
+		Sort(es, mode, false)
 		if got := es[0].Name + es[1].Name + es[2].Name; got != want {
 			t.Errorf("%s: got %s, want %s", mode, got, want)
 		}
@@ -292,7 +292,7 @@ func TestSortNumbersByValue(t *testing.T) {
 	for i := len(want) - 1; i >= 0; i-- {
 		es = append(es, Entry{Name: want[i]})
 	}
-	Sort(es, SortName)
+	Sort(es, SortName, false)
 	for i, e := range es {
 		if e.Name != want[i] {
 			t.Errorf("%d: got %q, want %q", i, e.Name, want[i])
@@ -305,12 +305,62 @@ func TestSortBySizeIgnoresFolderSize(t *testing.T) {
 		{Name: "small", Size: 1}, {Name: "large", Size: 5},
 		{Name: "b", IsDir: true, Size: 9000}, {Name: "a", IsDir: true, Size: 96},
 	}
-	Sort(es, SortSize)
+	Sort(es, SortSize, false)
 	got := ""
 	for _, e := range es {
 		got += e.Name + " "
 	}
 	if got != "a b large small " {
 		t.Errorf("got %s", got)
+	}
+}
+
+func TestSortReversed(t *testing.T) {
+	now := time.Now()
+	for mode, want := range map[SortMode]string{
+		SortName:     "b a file10 file2 file1 ",
+		SortModified: "a b file10 file1 file2 ",
+		SortSize:     "b a file2 file10 file1 ", // folders by name
+	} {
+		es := []Entry{
+			{Name: "file1", Size: 9, ModTime: now.Add(-time.Hour)},
+			{Name: "file2", Size: 1, ModTime: now},
+			{Name: "file10", Size: 5, ModTime: now.Add(-2 * time.Hour)},
+			{Name: "a", IsDir: true, Size: 1, ModTime: now.Add(-time.Hour)},
+			{Name: "b", IsDir: true, Size: 2, ModTime: now},
+		}
+		Sort(es, mode, true)
+		got := ""
+		for _, e := range es {
+			got += e.Name + " "
+		}
+		if got != want {
+			t.Errorf("%s: got %s, want %s", mode, got, want)
+		}
+	}
+}
+
+func TestSortFoldersBySize(t *testing.T) {
+	entries := []Entry{{Name: "small", IsDir: true}, {Name: "f", Size: 1 << 40}, {Name: "link", IsDir: true}, {Name: "big", IsDir: true}, {Name: "also", IsDir: true}}
+	sizes := map[string]int64{"small": 1, "big": 9, "also": 1}
+	for _, test := range []struct {
+		mode    SortMode
+		reverse bool
+		sizes   map[string]int64
+		want    string
+	}{
+		{SortSize, false, sizes, "big also small link f "},
+		{SortSize, true, sizes, "link small also big f "},
+		{SortSize, false, nil, "also big link small f "},
+		{SortName, false, sizes, "also big link small f "},
+	} {
+		SortFolders(entries, test.mode, test.reverse, test.sizes)
+		got := ""
+		for _, e := range entries {
+			got += e.Name + " "
+		}
+		if got != test.want {
+			t.Errorf("%s, reversed %v: got %s, want %s", test.mode, test.reverse, got, test.want)
+		}
 	}
 }

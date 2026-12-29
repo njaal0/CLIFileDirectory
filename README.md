@@ -1,166 +1,201 @@
 # CLIFileDirectory
 
-En liten terminal-filutforsker skrevet i Go. Naviger i filsystemet med piltastene, se innholdet i filer og mapper direkte, og bli `cd`-et inn i mappen du står i når du avslutter.
+[Les dette på norsk](README.no.md)
+
+A small terminal file browser written in Go. Move around the filesystem with the arrow keys, see what's in files and folders right away, and get `cd`-ed into the folder you're in when you quit.
 
 ```
  📁 ~/Desktop/Go/CLIFileDirectory               2 folders · 3 files · 3 hidden  sort: name
-──────────────────────────────────────────────┬────────────────────────────────────────────
-  cmd/                          Nov 27 19:40  │ internal/
-▶ internal/                     Nov 27 19:43  │ 5 items
-  go.mod                1.1 KB  Nov 27 19:43  │
-  go.sum                4.0 KB  Sep 18  2025  │ fs/
-  README.md             1.1 KB  Jan  8 14:33  │ shell/
-──────────────────────────────────────────────┴────────────────────────────────────────────
+──────────────────────────────────────────────────┬─────────────────────────────────────────
+   cmd/                                           │ internal/
+▶  internal/                                      │ 3 items
+   go.mod                                 1.1 KB  │
+   go.sum                                 4.0 KB  │ fs/
+   README.md                              1.1 KB  │ shell/
+                                                  │ ui/
+──────────────────────────────────────────────────┴─────────────────────────────────────────
  2/5  drwxr-xr-x  Nov 27 19:43
- ↑↓ move   → open   ← up   / search   n folder   f file   r rename   ? help   q cd & quit
+ ↑↓ move   → open   ← up   / search   tab jump   F find   ? help   q cd & quit
 ```
 
 ---
 
-## Installasjon
+## Installation
 
-Med [Homebrew](https://brew.sh):
+With [Homebrew](https://brew.sh):
 
 ```shell
 brew install njaal0/tap/navcd
 navcd
 ```
 
-Første gang spør `navcd` om å legge en liten funksjon i shell-configen din (zsh, bash eller fish). Trykk Enter for ja. Funksjonen trengs fordi et program ikke kan bytte mappe i terminalen det ble startet fra. Når du avslutter med `q` første gang, åpnes et nytt shell i mappen du valgte. Etter det bytter `navcd` mappe direkte.
+The first time, `navcd` asks to add a small function to your shell config (zsh, bash or fish). Press Enter for yes. The function is needed because a program can't change the folder of the terminal it was started from. When you quit with `q` the first time, a new shell opens in the folder you chose. After that, `navcd` changes folder directly.
 
-### Uten Homebrew
+### Without Homebrew
 
 ```shell
 curl -fsSL https://raw.githubusercontent.com/njaal0/CLIFileDirectory/main/install.sh | sh
 ```
 
-Skriptet laster ned et ferdig program til `~/.local/bin`, kontrollerer det mot sjekksummen og legger funksjonen i shell-configen din. Åpne en ny terminal etterpå, og kjør `navcd`. Finnes det ikke et ferdig program for maskinen din, bygges det fra kildekoden. Det krever Go **1.24+**.
+The script downloads a ready-made program to `~/.local/bin`, checks it against its checksum and adds the function to your shell config. Open a new terminal afterwards, and run `navcd`. If there's no ready-made program for your computer, it's built from source. That requires Go **1.24+**.
 
-Du kan også bygge fra en klone av repoet med `./install.sh` (krever Go).
+You can also build from a clone of the repo with `./install.sh` (requires Go).
 
-### Avinstallere
+### Uninstalling
 
 ```shell
-navcd --uninstall      # fjerner funksjonen fra shell-configen
-brew uninstall navcd   # hvis du brukte Homebrew
+navcd --uninstall      # removes the function from your shell config
+brew uninstall navcd   # if you used Homebrew
 ```
 
-Brukte du ikke Homebrew, sletter du `~/.local/bin/navcd`, eller `navcd` i Go sin `bin`-mappe hvis du bygde det selv.
+If you didn't use Homebrew, delete `~/.local/bin/navcd`, or `navcd` in Go's `bin` folder if you built it yourself.
 
-Vil du legge til funksjonen igjen, eller svarte du nei første gang? Kjør `navcd --setup`.
+Want to add the function again, or said no the first time? Run `navcd --setup`.
 
 ---
 
-## Bruk
+## Usage
 
 ```shell
-navcd             # start i nåværende mappe
-navcd ~/Projects  # start i en annen mappe
-navcd proj        # gå rett til et bokmerke eller en nylig brukt mappe
+navcd             # start in the current folder
+navcd ~/Projects  # start in another folder
+navcd proj        # go straight to a bookmark or recent folder
 ```
 
-`navcd proj` åpner mappen `proj` hvis den finnes der du står. Ellers går den rett til det beste treffet blant bokmerker og nylig brukte mapper. Bruk flere ord for å være mer presis, f.eks. `navcd jobb proj`: alle ordene må finnes i stien, og det siste må være i selve mappenavnet.
+`navcd proj` opens the folder `proj` if there is one where you are. Otherwise it goes straight to the best match among your bookmarks and recent folders. Use more words to be more precise, e.g. `navcd work proj`: all the words must be in the path, and the last one must be in the folder's own name.
 
-Nylig brukte mapper er de du har avsluttet i med `q` eller hoppet til med `navcd <navn>`.
+Recent folders are those you've quit in with `q` or jumped to with `navcd <name>`.
 
-Trykk `?` i programmet for full oversikt.
+Press `?` in the app for all the keys.
 
-| Tast | Handling |
+| Key | Action |
 |---|---|
-| `↑` `↓` / `k` `j` | Flytt markering |
-| `→` / `l` / `Enter` | Åpne mappe |
-| `←` / `h` / `Backspace` | Gå til foreldremappe |
-| `g` / `G`, `PgUp` / `PgDn` | Topp / bunn, side opp / ned |
-| `~` | Gå til hjemmemappen |
-| `-` / `+` | Tilbake / frem |
-| `Tab` | Hopp til et bokmerke eller en nylig brukt mappe (`Ctrl+X` fjerner den fra listen) |
-| `b` | Legg til / fjern bokmerke for mappen du står i |
-| `/` | Filtrer på navn (`Enter` beholder filteret, `Esc` fjerner det) |
-| `F` | Søk i undermapper |
-| `.` | Vis / skjul skjulte filer |
-| `s` | Bytt sortering: navn, endret, størrelse |
-| `J` / `K` | Rull ned / opp i forhåndsvisningen (eller `Shift` + `↓` / `↑`) |
-| `Ctrl+R` | Oppdater filer og Git-status |
-| `n` / `f` | Ny mappe / ny fil |
-| `r` | Gi nytt navn |
-| `Mellomrom` / `a` | Marker én / alle |
-| `c` / `x` | Kopier / klipp ut det som er markert (eller der markøren står) |
-| `v` | Lim inn i mappen du står i |
-| `d` | Flytt til papirkurven (spør først, og viser hvor mye som ligger i mapper) |
-| `u` | Angre flytting, nytt navn eller sletting (spør først) |
-| `Esc` | Stopp kopiering, ellers fjern markering, filter eller utklipp |
-| `e` | Rediger filen i terminalen (se [Editor](#editor)) |
-| `o` / `Enter` på fil | Åpne med standardprogram |
-| `y` | Kopier stien til utklippstavlen |
-| `q` | Avslutt og `cd` inn i mappen |
-| `Ctrl+C` | Avslutt uten å bytte mappe |
+| `↑` `↓` / `k` `j` | Move selection |
+| `→` / `l` / `Enter` | Open folder |
+| `←` / `h` / `Backspace` | Go to parent folder |
+| `g` / `G`, `PgUp` / `PgDn` | Top / bottom, page up / down |
+| `~` | Go to home folder |
+| `-` / `+` | Back / forward |
+| `Tab` | Jump to a bookmark or recent folder (`Ctrl+X` removes it from the list) |
+| `b` | Add / remove a bookmark for the folder you're in |
+| `/` | Filter by name (`Enter` keeps the filter, `Esc` clears it) |
+| `F` | Find files and folders in subfolders (see [Searching](#searching)) |
+| `T` | Search for text in files here and in subfolders |
+| `.` | Show / hide hidden files |
+| `s` | Cycle sort: name, modified, size |
+| `S` | Reverse the sort order |
+| `z` | Show / hide folder sizes (see [Folder sizes](#folder-sizes)) |
+| `J` / `K` | Scroll the preview down / up (or `Shift` + `↓` / `↑`) |
+| `Ctrl+R` | Refresh files and Git status |
+| `n` / `f` | New folder / new file |
+| `r` | Rename |
+| `R` | Rename several in your editor (see [Renaming several](#renaming-several)) |
+| `Space` / `a` | Select one / all |
+| `c` / `x` | Copy / cut what's selected (or the item under the cursor) |
+| `v` | Paste into the folder you're in |
+| `d` | Move to Trash (asks first, and shows how much is inside folders) |
+| `u` | Undo a move, rename or deletion (asks first) |
+| `Esc` | Stop what's in progress, such as copying. Otherwise unselect or clear the filter, stop adding up folders or clear the clipboard |
+| `e` | Edit the file in the terminal (see [Editor](#editor)) |
+| `o` / `Enter` on a file | Open with default app |
+| `y` | Copy the path to the clipboard |
+| `q` | Quit and `cd` into the folder |
+| `Ctrl+C` | Quit without changing folder |
 
-Sortering og visning av skjulte filer huskes til neste gang.
+The sort order, reversed or not, and whether hidden files are shown are remembered until next time.
 
-Listen oppdateres når du kommer tilbake til terminalvinduet, hvis terminalen støtter det. Ellers bruker du `Ctrl+R`. Bruker en disk lang tid på å svare, kan du stoppe med `Esc`.
+The list is refreshed when you come back to the terminal window, if the terminal supports it. Otherwise, use `Ctrl+R`. If a disk takes a long time to respond, you can stop waiting with `Esc`. If you're creating or renaming something, that still finishes in the background. When you delete a lot at once, you can see how far it has come, and `Esc` stops before the next item.
 
-### Git-status
+### Searching
 
-I et Git-repo vises endringer ved siden av filnavnet: `M` endret, `A` lagt til, `?` ny og `!` konflikt. En mappe viser den viktigste endringen i den.
+`F` finds files and folders by name, and `T` finds text inside files. Both search the folder you're in and everything below it.
 
-Et repo kan ha innstillinger som får Git til å kjøre programmer. Slike programmer startes aldri når du blar i mapper. Statusen vises derfor ikke for repoer som definerer egne filtre (f.eks. `git lfs install --local`), eller for delvise kloner (`git clone --filter`). Vanlig `git lfs install` fungerer som normalt.
+- **Upper and lower case:** `T` ignores case unless you type an upper-case letter.
+- **Matches:** `Enter` goes to the file. After a search with `T`, the preview is at the right line, but it only shows the start of very long files.
+- **Files that `T` skips:** binary files, files over 10 MB and, on a Mac, files that are only in iCloud.
+- **Left out:** Hidden files and what Git ignores aren't included. Show hidden files with `.` to include both. What's inside some folders, such as `.git` and `node_modules`, is only searched if you start inside them.
+
+### Folder sizes
+
+`z` adds up the folders where you are, in the background. `…` means that a folder isn't done, `+` that something in it couldn't be read or was left out, and `–` that the whole folder was left out (e.g. `~/Library` on a Mac).
+
+When you sort by size, folders are sorted by name until they've all been added up. `Esc` stops, `z` continues, and `Ctrl+R` counts again. If you go to another folder, the sizes are hidden again.
+
+### Git status
+
+In a Git repo, changes are shown next to the file name: `M` modified, `A` added, `?` new and `!` conflict. A folder shows the most important change inside it.
+
+A repo can have settings that make Git run programs. Such programs are never started when you browse folders. The status is therefore not shown for repos that define their own filters (e.g. `git lfs install --local`), or for partial clones (`git clone --filter`). A normal `git lfs install` works as usual.
+
+In repos where the status isn't shown for these reasons, `F` and `T` include what Git ignores as well. If your home folder is a repo, nothing is left out because of that either when you search from the home folder itself.
 
 ### Editor
 
-`e` åpner filen i editoren fra `$VISUAL` eller `$EDITOR`. Er ingen av dem satt, brukes `nano`, eller `vi` hvis `nano` ikke finnes. Når du lukker editoren, er du tilbake i appen.
+`e` opens the file in the editor from `$VISUAL` or `$EDITOR`. If neither is set, `nano` is used, or `vi` if there's no `nano`. When you close the editor, you're back in the app. `R` uses the same editor.
 
-Vil du bruke en annen editor, legger du f.eks. dette i `~/.zshrc`:
+To use another editor, add e.g. this to `~/.zshrc`:
 
 ```shell
 export EDITOR="code --wait"   # VS Code
 ```
 
-Med `--wait` venter `navcd` til du lukker filen i VS Code.
+With `--wait`, `navcd` waits until you close the file in VS Code.
 
-### Farger
+### Colors
 
-Appen tilpasser seg lys eller mørk bakgrunn. Blir det feil, f.eks. i `tmux`, kan du velge selv i shell-configen din. Dette er for zsh og bash:
+The app adapts to a light or dark background. If it gets it wrong, e.g. in `tmux`, you can choose for yourself in your shell config. This is for zsh and bash:
 
 ```shell
-export NAVCD_THEME=light   # eller dark
+export NAVCD_THEME=light   # or dark
 ```
+
+### Mac
+
+Files on other disks than your Mac's own, such as USB sticks, can't be deleted from the app. They're left alone, and you get an error message.
 
 ### Linux
 
-- **Papirkurv:** Appen følger [FreeDesktop-standarden](https://specifications.freedesktop.org/trash/latest), så du kan gjenopprette filer fra filbehandleren eller med f.eks. `trash-cli`. Filer på andre disker enn papirkurven kan ikke slettes fra appen. De blir liggende, og du får en feilmelding.
-- **Utklippstavle:** For `y` bør du ha `wl-clipboard` (Wayland), eller `xclip` eller `xsel` (X11). Ellers, og over SSH, ber appen terminalen om å kopiere. Ikke alle terminaler støtter det.
-- **Åpne filer:** `o` bruker `xdg-open`, som ligger i pakken `xdg-utils`.
+- **Trash:** The app follows the [FreeDesktop standard](https://specifications.freedesktop.org/trash/latest), so you can restore files from your file manager or with e.g. `trash-cli`. Files on other disks go to a trash on their own disk. If that isn't possible, e.g. because you don't have write access at the top of the disk, the file is left alone and you get an error message. On USB sticks with FAT or exFAT, undo may be refused if the stick has been unplugged in the meantime. The file is then still in the stick's trash.
+- **Clipboard:** For `y` you should have `wl-clipboard` (Wayland), or `xclip` or `xsel` (X11). Otherwise, and over SSH, the app asks the terminal to copy. Not all terminals support that.
+- **Opening files:** `o` uses `xdg-open`, which is in the package `xdg-utils`.
 
-### Kopiere og flytte
+### Copying and moving
 
-Marker det du vil ha med, trykk `c` eller `x`, gå til en annen mappe og trykk `v`. Uten markering gjelder det filen eller mappen markøren står på.
+Select what you want to include, press `c` or `x`, go to another folder and press `v`. If nothing is selected, it applies to the file or folder under the cursor.
 
-- **Ingenting overskrives.** Er navnet opptatt, får den nye filen et nummer, f.eks. `notat 2.txt`.
-- **Kopieringen skjer i bakgrunnen.** Du kan bla videre imens. `Esc` stopper og fjerner det som er halvferdig, mens det som allerede er ferdig, blir værende.
-- **Flytting mellom disker:** Originalen slettes først når alt i filen eller mappen er kopiert, og bare hvis den ikke er endret underveis.
+- **Nothing is overwritten.** If the name is taken, the new file gets a number, e.g. `note 2.txt`.
+- **Copying happens in the background.** You can see the size and percentage, and keep browsing in the meantime. `Esc` stops and removes what's incomplete, while what's already done stays.
+- **Moving between disks:** The original is only deleted once everything in the file or folder has been copied, and only if it hasn't changed along the way.
+- **Disk space:** What clearly doesn't fit isn't copied. On some disks, such as a Mac's own (APFS) and btrfs or ZFS, the app can't know that in advance. Then it tries.
 
-### Angre
+### Renaming several
 
-`u` angrer den siste flyttingen, navneendringen eller slettingen til papirkurven. Trykk flere ganger for å gå lenger tilbake. Appen viser hva som skal angres, og spør først.
+`R` opens the names of what's selected in your editor, one name per line. If nothing is selected, it applies to everything in the list. Change the names, save and close. Keep the order and the number of lines.
 
-- **Ingenting overskrives.** Er den opprinnelige plassen opptatt, blir filen liggende der den er, så du kan rydde plass og prøve igjen. Hvis noe ikke kan angres, kan du hoppe over det med `s`.
-- **Det må være den samme filen.** Har noe annet tatt plassen dens, blir det ikke flyttet. Det gjelder også hvis et annet program har lagret filen på nytt ved å bytte den ut. Du kan fortsatt angre hvis du redigerte den med `e` og editoren var åpen til du var ferdig.
-- **Kopier og nye filer** kan ikke angres med `u`. Slett dem med `d` i stedet.
-- **Du kan bare angre til du lukker appen.** Etter det må slettede filer hentes fra papirkurven.
+The app asks before it renames anything, and two files can swap names. If something is wrong with the names, you're told what, and `e` opens them again so you can fix them. `u` undoes it all in one step.
+
+### Undo
+
+`u` undoes the last move, rename or deletion to the Trash. Press it several times to go further back. The app shows what will be undone, and asks first.
+
+- **Nothing is overwritten.** If the original place is taken, the file stays where it is, so you can make room and try again. If something can't be undone, you can skip it with `s`.
+- **It has to be the same file.** If something else has taken its place, that isn't moved. This also applies if another program has saved the file again by replacing it. You can still undo if you edited it with `e` and the editor was open until you were done.
+- **Copies and new files** can't be undone with `u`. Delete them with `d` instead.
+- **You can only undo until you close the app.** After that, deleted files have to be restored from the Trash.
 
 ---
 
-## Utvikling
+## Development
 
 ```shell
-make test   # kjør tester
-make build  # bygg til ./bin/navcd
+make test   # run the tests
+make build  # build to ./bin/navcd
 ```
 
-CI kjører også `test/e2e.py`. Det installerer en ferdig pakke med `install.sh` og prøver appen i ekte terminaler.
+CI also runs `test/e2e.py`. It installs a finished package with `install.sh` and tries the app in real terminals.
 
-Se [RELEASING.md](RELEASING.md) for hvordan du lager en ny versjon.
+See [RELEASING.md](RELEASING.md) (in Norwegian) for how to make a new version.
 
-## Lisens
+## License
 
 [MIT](LICENSE)

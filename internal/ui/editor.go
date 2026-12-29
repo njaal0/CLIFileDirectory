@@ -10,14 +10,16 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/njaal0/CLIFileDirectory/internal/fs"
 )
+
+// statFile is replaced in tests to simulate a slow disk.
+var statFile = os.Stat
 
 type editorDoneMsg struct {
 	path string
 	err  error
-	// undoFrom has the original paths of the moves that can be undone for this
-	// file. See findUndo.
-	undoFrom map[string]bool
+	undo []fs.Moved // the moves that can be undone for this file, see findUndo
 }
 
 // editorCommand returns the user's editor. Like in git, the setting can include
@@ -56,35 +58,67 @@ func (m *Model) edit() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	path := filepath.Join(m.CurrentPath, e.Name)
-	info, err := os.Stat(path)
-	if err != nil {
-		m.setError(errors.New(shortError(err)))
-		return nil
-	}
-	if !info.Mode().IsRegular() { // opening a pipe could block forever
-		m.setInfo("only files can be edited · → opens folders")
-		return nil
-	}
+	dir, path := m.CurrentPath, filepath.Join(m.CurrentPath, e.Name)
+	stat, moves := statFile, m.movesTo(path)
+	t := &task{doing: "opening " + e.Name, left: "stopped opening " + e.Name, drops: true}
+	return m.runTask(t, func() taskResult {
+		info, err := stat(path)
+		if err != nil {
+			return func(waiting bool) tea.Cmd {
+				if waiting {
+					m.setError(errors.New(shortError(err)))
+				}
+				return nil
+			}
+		}
+		if !info.Mode().IsRegular() { // opening a pipe could block forever
+			return func(waiting bool) tea.Cmd {
+				if waiting {
+					m.setInfo("only files can be edited · → opens folders")
+				}
+				return nil
+			}
+		}
 
-	cmd := editorFor(editorCommand(), path)
-	cmd.Dir = m.CurrentPath
-	cmd.Stdout = os.Stderr // stdout is captured by the shell function
-	undoFrom := m.findUndo(path)
-	return tea.ExecProcess(cmd, func(err error) tea.Msg {
-		return editorDoneMsg{path, err, undoFrom}
+		cmd := editorFor(editorCommand(), path)
+		cmd.Dir = dir
+		cmd.Stdout = os.Stderr // stdout is captured by the shell function
+		undo := findUndo(moves)
+		return func(waiting bool) tea.Cmd {
+			if !waiting {
+				return nil // an editor opening by itself would be a surprise
+			}
+			return tea.ExecProcess(cmd, func(err error) tea.Msg {
+				return editorDoneMsg{path, err, undo}
+			})
+		}
 	})
 }
 
-func (m *Model) editorDone(msg editorDoneMsg) {
-	m.updateUndo(msg.path, msg.undoFrom)
-	m.reload("")
+func (m *Model) editorDone(msg editorDoneMsg) tea.Cmd {
+	name := filepath.Base(msg.path)
+	t := &task{doing: "checking " + name, left: "still checking " + name + " in the background"}
+	return m.runTask(t, func() taskResult {
+		updated := updateMoves(msg.undo)
+		return func(waiting bool) tea.Cmd {
+			m.updateUndo(updated)
+			if waiting {
+				m.reload("")
+			} else {
+				m.refreshDue = true
+			}
+			if msg.err != nil {
+				m.setError(editorError(msg.err))
+			}
+			return nil
+		}
+	})
+}
 
+func editorError(err error) error {
 	var exit *exec.ExitError
-	switch {
-	case errors.As(msg.err, &exit) && exit.ExitCode() == 127: // from sh
-		m.setError(fmt.Errorf("can't find the editor %q, check $VISUAL and $EDITOR", editorCommand()))
-	case msg.err != nil:
-		m.setError(fmt.Errorf("the editor failed: %w", msg.err))
+	if errors.As(err, &exit) && exit.ExitCode() == 127 { // from sh
+		return fmt.Errorf("can't find the editor %q, check $VISUAL and $EDITOR", editorCommand())
 	}
+	return fmt.Errorf("the editor failed: %w", err)
 }

@@ -4,8 +4,9 @@ import "path/filepath"
 
 // Settings are preferences kept between runs.
 type Settings struct {
-	ShowHidden bool   `json:"show_hidden"`
-	Sort       string `json:"sort"`
+	ShowHidden   bool   `json:"show_hidden"`
+	Sort         string `json:"sort"`
+	SortReversed bool   `json:"sort_reversed"`
 	// SetupDeclined means not to offer to add the shell function.
 	SetupDeclined bool `json:"setup_declined"`
 }

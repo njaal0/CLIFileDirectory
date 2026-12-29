@@ -1,4 +1,4 @@
-// Package git reports which files have changed, without trusting the
+// Package git reports which files have changed or are ignored, without trusting the
 // repository it looks at.
 //
 // A repository's own config can name programs for git to run, and even
@@ -47,20 +47,8 @@ var errUntrusted = errors.New("the repository defines its own commands")
 // Read returns the status of the items in dir. It's empty if dir isn't in a
 // repository.
 func Read(ctx context.Context, dir string) (Status, error) {
-	// Commands like "cd link/.." can make the path and the real location
-	// differ. Git uses the real one.
-	dir, err := filepath.EvalSymlinks(dir)
-	if err != nil || !inRepo(dir) {
-		return Status{}, err
-	}
-	if err := available(ctx); err != nil {
-		return Status{}, err
-	}
-	if err := checkConfig(ctx, dir); err != nil {
-		return Status{}, err
-	}
-	prefix, err := run(ctx, dir, "rev-parse", "--show-prefix")
-	if err != nil {
+	dir, prefix, ok, err := locate(ctx, dir)
+	if !ok {
 		return Status{}, err
 	}
 	out, err := run(ctx, dir, "status", "--porcelain=v1", "-z", "--no-renames",
@@ -70,7 +58,61 @@ func Read(ctx context.Context, dir string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	return parse(out, strings.TrimSuffix(string(prefix), "\n")), nil
+	return parse(out, prefix), nil
+}
+
+// Ignored returns the files and folders below dir that git ignores, relative
+// to dir. A folder that's ignored as a whole is listed instead of its contents.
+// It's empty if dir isn't in a repository, or is ignored itself: someone
+// looking there wants to see what's in it.
+func Ignored(ctx context.Context, dir string) (map[string]bool, error) {
+	dir, _, ok, err := locate(ctx, dir)
+	if !ok {
+		return nil, err
+	}
+	// The top of a repository can't be ignored, but git says it is if
+	// .gitignore starts with "*".
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+		// Without --no-index, a folder with tracked files never counts.
+		_, err := run(ctx, dir, "check-ignore", "--quiet", "--no-index", ".")
+		if err == nil {
+			return nil, nil
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 { // 1 means no
+			return nil, err
+		}
+	}
+	out, err := run(ctx, dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+	if err != nil {
+		return nil, err
+	}
+	return parseIgnored(out), nil
+}
+
+// locate returns the real path of dir, and the path to it from the top of its
+// work tree. If ok is false, git must not be asked about dir.
+func locate(ctx context.Context, dir string) (realDir, prefix string, ok bool, err error) {
+	// Commands like "cd link/.." can make the path and the real location
+	// differ. Git uses the real one.
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil || !inRepo(dir) {
+		return "", "", false, err
+	}
+	if err := available(ctx); err != nil {
+		return "", "", false, err
+	}
+	if err := checkConfig(ctx, dir); err != nil {
+		return "", "", false, err
+	}
+	out, err := run(ctx, dir, "rev-parse", "--is-inside-work-tree", "--show-prefix")
+	if err != nil {
+		return "", "", false, err
+	}
+	// With core.worktree, a repository can make git read some other folder
+	// instead of ours. Submodules use it too, but for the folder they're in.
+	prefix, ok = strings.CutPrefix(string(out), "true\n")
+	return dir, strings.TrimSuffix(prefix, "\n"), ok, nil
 }
 
 // inRepo saves starting git for every folder that isn't in a repository.
@@ -178,6 +220,27 @@ func parse(out []byte, prefix string) Status {
 		s.items[name] = max(s.items[name], state)
 	}
 	return s
+}
+
+// parseIgnored reads `git ls-files --others --ignored --directory -z`.
+func parseIgnored(out []byte) map[string]bool {
+	ignored := map[string]bool{}
+	entries := strings.Split(string(out), "\x00")
+	for _, entry := range entries {
+		path := strings.TrimSuffix(entry, "/")
+		if path == "." {
+			return nil // everything in our folder is ignored, so treat it as ignored too
+		}
+		if path != "" {
+			ignored[filepath.FromSlash(path)] = true
+		}
+	}
+	// Git also lists folders that aren't ignored but only have ignored files,
+	// and then lists the files as well.
+	for _, entry := range entries {
+		delete(ignored, filepath.Dir(filepath.FromSlash(strings.TrimSuffix(entry, "/"))))
+	}
+	return ignored
 }
 
 func stateOf(code string) State {

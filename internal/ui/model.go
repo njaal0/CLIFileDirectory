@@ -23,7 +23,10 @@ const (
 	modeHelp
 	modeJump
 	modeFind
+	modeFindText
 	modeConfirmUndo
+	modeConfirmRename
+	modeFixNames
 )
 
 // Rows used by everything except the file list: header, two separators,
@@ -47,17 +50,22 @@ type Model struct {
 	filter     string
 	showHidden bool
 	sortMode   fs.SortMode
+	reversed   bool // the sort order is
 
 	message    string
 	messageErr bool
 
-	preview previewState
-	git     gitState
+	preview  previewState
+	goToLine previewLine // set when a match is opened
+	git      gitState
+	sizes    folderSizes
 
 	back, forward []location
 
 	loadID     int      // identifies the latest load or refresh
 	loading    *dirLoad // nil unless a folder is taking a while to load
+	task       *task    // nil unless a rename or the like is taking a while
+	left       []*task  // tasks the user stopped waiting for that haven't finished
 	refreshDue bool     // the current folder should be read again when convenient
 	refreshing string   // the folder being refreshed, if any
 
@@ -68,10 +76,14 @@ type Model struct {
 	helpOffset int
 
 	marks        map[string]bool // selected items in CurrentPath, by name
-	deleting     []string        // what the delete prompt is asking about
+	renaming     string          // path of what the rename prompt is about
+	deleting     []string        // paths of what the delete prompt is asking about
 	deleteCount  deleteCount
+	bulk         *bulkRename // what the prompt for renaming several items is about
+	badNames     badNames    // what the prompt for editing them again is about
+	namesFiles   tempFiles   // names being edited
 	clipboard    clipboard
-	job          *transferJob // nil unless something is being copied or moved
+	job          *transferJob // nil unless something is being copied, moved or deleted
 	quitAfterJob bool
 	undo         []undoStep // newest last
 }
@@ -93,6 +105,7 @@ func NewModel(startPath string, store *state.Store) *Model {
 	} else {
 		m.showHidden = settings.ShowHidden
 		m.sortMode = fs.ParseSort(settings.Sort)
+		m.reversed = settings.SortReversed
 	}
 	m.loadDir(startPath, "", nil)
 	return m
@@ -134,8 +147,15 @@ func (m *Model) filterEntries() {
 		}
 		visible = append(visible, e)
 	}
-	fs.Sort(visible, m.sortMode)
-	m.Entries = visible
+	m.Entries = m.sorted(visible)
+	m.sizes.due = true // there can be folders that weren't in the list before
+}
+
+// sorted returns entries in the order they're listed in.
+func (m *Model) sorted(entries []fs.Entry) []fs.Entry {
+	entries = slices.Clone(entries)
+	fs.SortFolders(entries, m.sortMode, m.reversed, m.sortSizes())
+	return entries
 }
 
 // indexOf returns the position of name in Entries, or -1.

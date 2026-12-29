@@ -86,6 +86,15 @@ func (m *Model) targets() []string {
 	return out
 }
 
+// pathsOf returns the full paths of items in the current folder.
+func (m *Model) pathsOf(names []string) []string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = filepath.Join(m.CurrentPath, name)
+	}
+	return out
+}
+
 // describe names a single item and counts several.
 func describe(names []string) string {
 	if len(names) == 1 {
@@ -102,32 +111,61 @@ type clipboard struct {
 	move  bool
 }
 
-// transferJob is the copy, move or undo in progress.
+// transferJob is the copy, move, delete, rename or undo in progress.
 type transferJob struct {
-	transfer *fs.Transfer
-	status   fs.TransferStatus
-	srcs     []string
-	move     bool
-	start    location  // where it was started
-	undo     *undoStep // what is being undone, or nil
+	transfer interface {
+		Status() fs.TransferStatus
+		Cancel()
+	}
+	status fs.TransferStatus
+	srcs   []string
+	move   bool
+	trash  bool
+	before []fs.Entry // for trash: what was in the folder, in the order it was shown
+	rename bool       // several items at once
+	loadID int        // of the list that was showing, for jobs that rename
+	start  location   // where it was started
+	undo   *undoStep  // what is being undone, or nil
 }
 
 type transferTickMsg struct{}
 
-func (j *transferJob) progress() string {
+// progress fits in width by shortening the name, and then leaving out that and
+// the sizes.
+func (j *transferJob) progress(width int) string {
 	verb := "copying"
 	if j.move {
 		verb = "moving"
 	}
+	if j.trash {
+		verb = "deleting"
+	}
+	if j.rename {
+		verb = "renaming"
+	}
 	if j.undo != nil {
 		verb = "undoing"
 	}
-	s := fmt.Sprintf("%s %d/%d · %s", verb,
-		min(len(j.status.Results)+1, len(j.srcs)), len(j.srcs), j.status.Current)
-	if j.status.Bytes > 0 {
-		s += " · " + humanSize(j.status.Bytes)
+	s := j.status
+	count := fmt.Sprintf("%s %d/%d", verb, min(len(s.Results)+1, len(j.srcs)), len(j.srcs))
+	amount, percent := "", ""
+	if s.Bytes > 0 {
+		amount = " · " + fs.FormatSize(s.Bytes)
 	}
-	return s
+	if s.TotalFinal && s.Total > 0 {
+		amount = " · " + fs.FormatSize(s.Bytes) + " of " + fs.FormatSize(s.Total)
+		percent = fmt.Sprintf(" · %d%%", s.Bytes*100/s.Total)
+	}
+
+	name := paths.Printable(s.Current)
+	room := width - ansi.StringWidth(count+" · "+amount+percent)
+	switch {
+	case name != "" && room >= min(8, ansi.StringWidth(name)):
+		return count + " · " + ansi.Truncate(name, room, "…") + amount + percent
+	case ansi.StringWidth(count+amount+percent) <= width:
+		return count + amount + percent
+	}
+	return count + percent
 }
 
 // pickUp puts the targets on the clipboard.
@@ -137,9 +175,7 @@ func (m *Model) pickUp(move bool) {
 		return
 	}
 	m.clipboard = clipboard{move: move}
-	for _, name := range names {
-		m.clipboard.paths = append(m.clipboard.paths, filepath.Join(m.CurrentPath, name))
-	}
+	m.clipboard.paths = m.pathsOf(names)
 	m.marks = nil
 	verb := "copy"
 	if move {
@@ -179,18 +215,24 @@ func (m *Model) transferProgress() tea.Cmd {
 	if !m.job.status.Done {
 		return transferTick()
 	}
-	if m.loading != nil && !m.quitAfterJob {
-		return transferTick() // finishing reloads the folder, which would stop that load
+	if (m.loading != nil || m.task != nil) && !m.quitAfterJob {
+		return transferTick() // finishing reloads the folder, which would get in the way
 	}
 	job := m.job
 	m.job = nil
-	if job.undo != nil {
+	m.jobChangedSizes(job)
+	switch {
+	case job.undo != nil:
 		m.finishUndo(job)
-	} else {
+	case job.trash:
+		m.finishTrash(job)
+	case job.rename:
+		m.finishBulkRename(job)
+	default:
 		m.finishTransfer(job)
 	}
 	if m.quitAfterJob {
-		return tea.Quit
+		return m.quit()
 	}
 	return nil
 }
@@ -320,11 +362,7 @@ func (m *Model) startDeleteCount() tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.deleteCount = deleteCount{id: m.deleteCount.id + 1, cancel: cancel}
 
-	id := m.deleteCount.id
-	paths := make([]string, len(m.deleting))
-	for i, name := range m.deleting {
-		paths[i] = filepath.Join(m.CurrentPath, name)
-	}
+	id, paths := m.deleteCount.id, m.deleting
 	return func() tea.Msg {
 		return deleteCountMsg{id, fs.CountContents(ctx, paths, deleteCountLimit)}
 	}
@@ -345,8 +383,8 @@ func (m *Model) deletePrompt(width int) string {
 		visible[e.Name] = true
 	}
 	hidden := 0
-	for _, name := range m.deleting {
-		if !visible[name] {
+	for _, path := range m.deleting {
+		if !visible[filepath.Base(path)] {
 			hidden++
 		}
 	}
@@ -370,34 +408,5 @@ func (m *Model) deletePrompt(width int) string {
 		return "Move " + plural(len(m.deleting), "item") + rest
 	}
 	room := max(8, width-ansi.StringWidth("Move “”"+rest))
-	return "Move “" + ansi.Truncate(m.deleting[0], room, "…") + "”" + rest
-}
-
-// trash moves m.deleting to the Trash.
-func (m *Model) trash() {
-	var done []string
-	var moves []fs.Moved
-	var failed []failure
-	for _, name := range m.deleting {
-		if moved, err := fs.MoveToTrash(filepath.Join(m.CurrentPath, name)); err != nil {
-			failed = append(failed, failure{name, err})
-		} else {
-			done = append(done, name)
-			moves = append(moves, moved)
-		}
-	}
-	idx := m.SelectedIdx
-	m.loadDir(m.CurrentPath, "", func(bool) {
-		m.SelectedIdx = idx
-		m.clampScroll()
-	})
-
-	msg := "moved " + describe(done) + " to Trash"
-	if len(done) == 0 {
-		msg = "nothing moved to Trash"
-	}
-	if m.remember(undoTrash, moves...) {
-		msg += " · u undoes"
-	}
-	m.report(msg, failed)
+	return "Move “" + ansi.Truncate(filepath.Base(m.deleting[0]), room, "…") + "”" + rest
 }

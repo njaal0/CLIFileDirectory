@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/njaal0/CLIFileDirectory/internal/fs"
 )
 
 func finishJob(t *testing.T, m *Model) {
@@ -267,5 +268,62 @@ func TestErrorReasonFitsOnScreen(t *testing.T) {
 	m.report("moved b.txt", []failure{{"dir", &os.PathError{Op: "write", Path: path, Err: os.ErrPermission}}})
 	if v := ansi.Strip(m.View()); !strings.Contains(v, "write huge.bin: permission denied") {
 		t.Errorf("reason not visible:\n%s", v)
+	}
+}
+
+func TestCopyProgress(t *testing.T) {
+	m, _ := newTestModel(t, 1)
+	const gb = 1 << 30
+	copying := &transferJob{srcs: make([]string, 5), status: fs.TransferStatus{
+		Current: "film.mov", Results: make([]fs.TransferResult, 1), Bytes: gb*12/10 + 1, Total: 4 * gb, TotalFinal: true}}
+	counting := *copying
+	counting.status.TotalFinal = false
+	starting := *copying
+	starting.status.Bytes = 0
+	within := &transferJob{srcs: make([]string, 2), move: true, status: fs.TransferStatus{Current: "a", TotalFinal: true}}
+	deleting := &transferJob{srcs: make([]string, 2), trash: true, status: fs.TransferStatus{Current: "a"}}
+	long := *copying
+	long.status.Current = strings.Repeat("long", 20) + "\n"
+	for _, test := range []struct {
+		job   *transferJob
+		width int
+		want  string
+	}{
+		{copying, 100, "copying 2/5 · film.mov · 1.2 GB of 4.0 GB · 30%"},
+		{&counting, 100, "copying 2/5 · film.mov · 1.2 GB"},
+		{&starting, 100, "copying 2/5 · film.mov · 0 B of 4.0 GB · 0%"},
+		{within, 100, "moving 1/2 · a"},
+		{deleting, 100, "deleting 1/2 · a"},
+		{&long, 50, "copying 2/5 · longlonglo… · 1.2 GB of 4.0 GB · 30%"},
+		{copying, 40, "copying 2/5 · 1.2 GB of 4.0 GB · 30%"},
+		{copying, 20, "copying 2/5 · 30%"},
+	} {
+		if got := test.job.progress(test.width); got != test.want {
+			t.Errorf("in %d: got %q, want %q", test.width, got, test.want)
+		}
+	}
+
+	m.job = &long
+	for _, width := range []int{120, 80, 60, 40, 24} {
+		m.width = width
+		if v := ansi.Strip(m.viewStatus(width)); !strings.Contains(v, " · 30% ") || ansi.StringWidth(v) != width {
+			t.Errorf("width %d: %q", width, v)
+		}
+	}
+}
+
+// Items that are renamed finish before those that have to be copied.
+func TestResultsInAnotherOrder(t *testing.T) {
+	m, dir := newTestModel(t, 0)
+	a, b, c := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")
+	m.job = &transferJob{srcs: []string{a, b, c}, move: true, start: m.location(), transfer: fakeJob{
+		{Src: c, Dst: filepath.Join(dir, "sub", "c")},
+		{Src: a, Err: os.ErrPermission},
+		{Src: b, Dst: filepath.Join(dir, "sub", "b")},
+	}}
+	finishJob(t, m)
+	if len(m.clipboard.paths) != 1 || m.clipboard.paths[0] != a || !strings.HasPrefix(m.message, "1 failed (a: ") ||
+		!strings.HasSuffix(m.message, "moved 2 items") {
+		t.Errorf("clipboard %v, msg %q", m.clipboard.paths, m.message)
 	}
 }

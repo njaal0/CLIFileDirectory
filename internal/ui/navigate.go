@@ -1,5 +1,13 @@
 package ui
 
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
 // location is a folder and what was selected in it.
 type location struct{ path, selected string }
 
@@ -58,4 +66,33 @@ func (m *Model) retrace(from, to *[]location, empty string) {
 		})
 	}
 	next()
+}
+
+// inside reports whether path is dir or below it, and what comes after dir.
+func inside(path, dir string) (rest string, ok bool) {
+	rest, ok = strings.CutPrefix(path, dir)
+	return rest, ok && (rest == "" || rest[0] == filepath.Separator)
+}
+
+// followRename keeps us in the same folder after it, or one above it, was
+// renamed. What's in it is the same, so nothing else changes on screen. What
+// prompts and the clipboard are about is followed too.
+func (m *Model) followRename(from, to string) tea.Cmd {
+	renamed := map[string]string{from: to}
+	m.follow(afterRenames(m.CurrentPath, renamed))
+	m.renaming = afterRenames(m.renaming, renamed)
+	m.clipboard.paths = allAfterRenames(m.clipboard.paths, renamed)
+	if load := m.loading; load != nil {
+		if rest, ok := inside(load.path, from); ok {
+			m.loadDir(to+rest, load.selectName, load.then)
+		}
+	}
+	if deleting := allAfterRenames(m.deleting, renamed); !slices.Equal(deleting, m.deleting) {
+		m.deleting = deleting
+		if m.mode == modeConfirmDelete { // the count was of the old place
+			m.deleteCount.cancel()
+			return m.startDeleteCount()
+		}
+	}
+	return nil
 }
