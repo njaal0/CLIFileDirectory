@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -463,7 +464,7 @@ func (m *Model) rename(old, target string) tea.Cmd {
 // submitted shows the outcome of creating or renaming what's now at path.
 func (m *Model) submitted(waiting bool, path, done string, err error) {
 	if err != nil {
-		m.setError(err) // the prompt is still open if the user has waited
+		m.setError(errors.New(reasonFirst(err))) // the prompt is still open if the user has waited
 		return
 	}
 	if waiting {

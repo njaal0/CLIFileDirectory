@@ -311,3 +311,37 @@ func TestStopAtAnyTimeLeavesNoGoroutines(t *testing.T) {
 		}
 	}
 }
+
+// On a Mac, the home folder can also be reached through /System/Volumes/Data.
+func TestMacDataDiskIsLeftOut(t *testing.T) {
+	const data = "/System/Volumes/Data"
+	s := skipPaths("darwin", "/Users/me")
+	if !s[data] || !s[data+"/Users/me/Library"] || s[data+"/Users/me"] || s["/System/Volumes"] {
+		t.Errorf("got %v", s)
+	}
+	if s := skipPaths("darwin", ""); !s[data] || s[data+"/Library"] {
+		t.Errorf("without a home folder: %v", s)
+	}
+	if s := skipPaths("linux", "/home/me"); s[data] {
+		t.Errorf("linux: %v", s)
+	}
+
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(data, home)
+	if runtime.GOOS != "darwin" || !exists(inside) {
+		t.Skip("the temporary folder isn't on such a disk")
+	}
+	t.Setenv("HOME", home)
+	tree(t, home, "Library/x", "docs/y")
+	write(t, filepath.Join(home, "Library", "x"), "12345")
+	write(t, filepath.Join(home, "docs", "y"), "123")
+	if got, _ := find(t, inside, false, 100); slices.Contains(got, "Library/x") || !slices.Contains(got, "docs/y") {
+		t.Errorf("from inside: %v", got)
+	}
+	if got := sizes(t, inside)[inside]; got != (Size{Bytes: 3, Done: true, Partial: true}) {
+		t.Errorf("size from inside: %+v", got)
+	}
+}

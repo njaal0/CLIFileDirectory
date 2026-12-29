@@ -107,6 +107,7 @@ func describe(names []string) string {
 
 // clipboard holds what "v" will paste.
 type clipboard struct {
+	id    int // tells it apart from later ones, even with the same paths
 	paths []string
 	move  bool
 }
@@ -120,6 +121,7 @@ type transferJob struct {
 	status fs.TransferStatus
 	srcs   []string
 	move   bool
+	clip   int // id of the clipboard that was pasted
 	trash  bool
 	before []fs.Entry // for trash: what was in the folder, in the order it was shown
 	rename bool       // several items at once
@@ -174,8 +176,8 @@ func (m *Model) pickUp(move bool) {
 	if len(names) == 0 {
 		return
 	}
-	m.clipboard = clipboard{move: move}
-	m.clipboard.paths = m.pathsOf(names)
+	m.pickUps++
+	m.clipboard = clipboard{id: m.pickUps, paths: m.pathsOf(names), move: move}
 	m.marks = nil
 	verb := "copy"
 	if move {
@@ -193,6 +195,7 @@ func (m *Model) paste() tea.Cmd {
 		transfer: fs.StartTransfer(m.clipboard.paths, m.CurrentPath, m.clipboard.move),
 		srcs:     m.clipboard.paths,
 		move:     m.clipboard.move,
+		clip:     m.clipboard.id,
 		start:    m.location(),
 	}
 	return transferTick()
@@ -258,15 +261,16 @@ func (m *Model) finishTransfer(job *transferJob) {
 	}
 
 	// After a move, only what hasn't moved can be pasted again. A copy can be
-	// pasted any number of times.
-	if job.move {
+	// pasted any number of times. The user can have picked up something else in
+	// the meantime, which is left alone.
+	if job.move && m.clipboard.id == job.clip {
 		var left []string
-		for _, src := range job.srcs {
+		for i, src := range job.srcs {
 			if !landed[src] {
-				left = append(left, src)
+				left = append(left, m.clipboard.paths[i]) // it can have been renamed since
 			}
 		}
-		m.clipboard = clipboard{paths: left, move: len(left) > 0}
+		m.clipboard.paths, m.clipboard.move = left, len(left) > 0
 	}
 
 	// Show the new item, unless the user has moved on in the meantime.
@@ -325,6 +329,20 @@ func shortError(err error) string {
 		s = strings.ReplaceAll(s, linkErr.New, filepath.Base(linkErr.New))
 	}
 	return s
+}
+
+// reasonFirst is shortError for a prompt about one item, whose name can be so
+// long that it hides what comes after it.
+func reasonFirst(err error) string {
+	var pathErr *os.PathError
+	var linkErr *os.LinkError
+	switch {
+	case errors.As(err, &pathErr):
+		return pathErr.Err.Error() + ": " + filepath.Base(pathErr.Path)
+	case errors.As(err, &linkErr):
+		return linkErr.Err.Error() + ": " + filepath.Base(linkErr.New)
+	}
+	return err.Error()
 }
 
 // reveal reloads the folder and selects name, making sure it isn't hidden or

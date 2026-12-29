@@ -450,7 +450,8 @@ func (m *Model) viewStatus(width int) string {
 			style = errorStyle
 		}
 		msgW := width - ansi.StringWidth(left) - 2
-		if msgW < width/2 {
+		// What went wrong matters more than details about the item.
+		if msgW < width/2 || m.messageErr && m.task == nil && ansi.StringWidth(message) > msgW {
 			left = ""
 			msgW = width - 2
 		}
@@ -513,8 +514,7 @@ func (m *Model) viewFooter(width int) string {
 		return inputLabelStyle.Render(" "+paths.Printable(m.bulk.prompt(room))) + yes + cancel
 	case modeFixNames:
 		hint := footerStyle.Render(" · ") + keyStyle.Render("e") + footerStyle.Render(" edit again · any other key cancels")
-		problem := ansi.Truncate(paths.Printable(m.badNames.problem), max(8, width-1-ansi.StringWidth(hint)), "…")
-		return errorStyle.Render(" "+problem) + hint
+		return errorStyle.Render(" "+paths.Printable(m.badNames.shorten(max(8, width-1-ansi.StringWidth(hint))))) + hint
 	case modeHelp:
 		if m.maxHelpOffset() > 0 {
 			return footerStyle.Render(" ↑↓ scroll · any other key closes help")

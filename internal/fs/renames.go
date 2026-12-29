@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/njaal0/CLIFileDirectory/internal/paths"
+	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -21,17 +21,37 @@ var errNameInUse = errors.New("its new name is still in use")
 
 // ── checking ────────────────────────────────────────────────────────────
 
+// RenameError is why the item called Name can't be renamed.
+type RenameError struct {
+	Name string
+	Err  error
+}
+
+func (e *RenameError) Error() string { return e.Name + ": " + e.Err.Error() }
+func (e *RenameError) Unwrap() error { return e.Err }
+
 // CheckRenames reports the first reason why the items called from in dir can't
-// all be called to instead. They can take over each other's names.
+// all be called to instead, as a RenameError. They can take over each other's
+// names.
 func CheckRenames(dir string, from, to []string) error {
 	if i, err := checkRenames(dir, from, to); err != nil {
-		return fmt.Errorf("%s: %w", from[i], err)
+		return &RenameError{from[i], err}
 	}
 	return nil
 }
 
 // checkRenames returns which item the error is about.
 func checkRenames(dir string, from, to []string) (int, error) {
+	i, err := findProblem(dir, from, to)
+	// The path would only hide the reason, such as that a name is too long.
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	return i, err
+}
+
+func findProblem(dir string, from, to []string) (int, error) {
 	if len(from) == 0 {
 		return 0, nil
 	}
@@ -52,12 +72,14 @@ func checkRenames(dir string, from, to []string) (int, error) {
 		if _, err := os.Lstat(src); err != nil {
 			return i, err
 		}
-		folded := paths.Fold(name)
+		folded := foldName(name)
 		for _, other := range similar[folded] {
 			if other == name {
 				return i, fmt.Errorf("%q is used twice", name)
 			}
-			if f.same(name, other) {
+			if same, err := f.same(name, other); err != nil {
+				return i, err
+			} else if same {
 				return i, fmt.Errorf("%q and %q are the same name on this disk", other, name)
 			}
 		}
@@ -98,7 +120,7 @@ func readNames(dir string) (*folderNames, error) {
 	f := &folderNames{dir: dir, names: make(map[string]bool, len(names)), folded: map[string][]string{}}
 	for _, name := range names {
 		f.names[name] = true
-		folded := paths.Fold(name)
+		folded := foldName(name)
 		f.folded[folded] = append(f.folded[folded], name)
 	}
 	return f, nil
@@ -116,7 +138,7 @@ func (f *folderNames) holder(name string) (holder string, taken bool, err error)
 	} else if err != nil {
 		return "", false, err
 	}
-	for _, other := range f.folded[paths.Fold(name)] {
+	for _, other := range f.folded[foldName(name)] {
 		if o, err := os.Lstat(filepath.Join(f.dir, other)); err == nil && os.SameFile(info, o) {
 			return other, true, nil
 		}
@@ -133,43 +155,30 @@ func (f *folderNames) listed(name string) string {
 	return name
 }
 
-// same reports whether a and b, which are equal when folded, are one name to
-// the disk.
-func (f *folderNames) same(a, b string) bool {
-	if paths.Compose(a) != paths.Compose(b) && !f.ignores(swapCase) {
-		return false
-	}
-	if strings.ToLower(a) != strings.ToLower(b) && !f.ignores(recompose) {
-		return false
-	}
-	return true
+// foldName is paths.Fold for finding names that a disk could consider the same.
+// Some disks also do that with ß and ss, σ and ς, or ﬁ and fi.
+func foldName(name string) string {
+	// Lower case first, since cases.Fold misses a few alphabets.
+	return norm.NFC.String(cases.Fold().String(strings.ToLower(norm.NFD.String(name))))
 }
 
-// ignores reports whether the disk finds an entry by its name after change.
-func (f *folderNames) ignores(change func(string) string) bool {
-	for name := range f.names {
-		if changed := change(name); changed != name && !f.names[changed] {
-			_, err := os.Lstat(filepath.Join(f.dir, changed))
-			return !errors.Is(err, os.ErrNotExist)
-		}
+// same reports whether a and b, which are equal by foldName, are one name to
+// the disk. Disks don't agree on which letters are the same, so the only way to
+// know is to make a file. It's in a folder of its own, away from the user's.
+func (f *folderNames) same(a, b string) (same bool, err error) {
+	dir, err := os.MkdirTemp(f.dir, "navcd-checking-")
+	if err != nil {
+		return false, err
 	}
-	return true // there's nothing to try it on, so be careful
-}
-
-func swapCase(s string) string {
-	return strings.Map(func(r rune) rune {
-		if 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' {
-			return r ^ 0x20
-		}
-		return r
-	}, s)
-}
-
-func recompose(s string) string {
-	if d := norm.NFD.String(s); d != s {
-		return d
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, a), nil, 0600); err != nil {
+		return false, err
 	}
-	return norm.NFC.String(s)
+	_, err = os.Lstat(filepath.Join(dir, b))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // ── renaming ────────────────────────────────────────────────────────────

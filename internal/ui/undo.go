@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -193,37 +194,52 @@ func (m *Model) finishUndo(job *transferJob) {
 	m.report(msg, failed)
 }
 
-// movesTo returns the moves that brought something to path.
-func (m *Model) movesTo(path string) []fs.Moved {
-	var out []fs.Moved
-	for _, step := range m.undo {
-		for _, move := range step.moves {
-			if move.To == path {
-				out = append(out, move)
-			}
-		}
+// undoMoves returns a copy of the moves in each step, newest first.
+func (m *Model) undoMoves() [][]fs.Moved {
+	var out [][]fs.Moved
+	for _, step := range slices.Backward(m.undo) {
+		out = append(out, slices.Clone(step.moves))
 	}
 	return out
 }
 
-// findUndo returns the moves whose file is still the same one. It reads the
-// disk.
-func findUndo(moves []fs.Moved) []fs.Moved {
+// findUndo returns those of the moves in steps, from undoMoves, that were of
+// the file that's now at path. It reads the disk.
+//
+// The file is followed back to where it was before each step. Looking only for
+// the same file isn't enough, since a hard link to it has moves of its own.
+func findUndo(steps [][]fs.Moved, path string) []fs.Moved {
 	var same []fs.Moved
-	for _, move := range moves {
-		if move.Matches() {
-			same = append(same, move)
+	was := path
+	for _, moves := range steps {
+		for _, move := range moves {
+			rest, ok := inside(was, move.To)
+			now := move
+			now.To = path
+			if !ok || rest == "" && !now.Matches() {
+				continue
+			}
+			if rest == "" { // otherwise it's a folder that the file was in
+				same = append(same, move)
+			}
+			was = move.From + rest
+			break
 		}
 	}
 	return same
 }
 
-// updateMoves makes the moves from findUndo recognize the file after the user
-// has edited it. It reads the disk, and returns the new moves by the old ones.
-func updateMoves(moves []fs.Moved) map[fs.Moved]fs.Moved {
+// updateMoves makes the moves from findUndo recognize the file at path after
+// the user has edited it. It reads the disk, and returns the new moves by the
+// old ones.
+func updateMoves(moves []fs.Moved, path string) map[fs.Moved]fs.Moved {
 	updated := map[fs.Moved]fs.Moved{}
 	for _, move := range moves {
-		updated[move] = move.Updated()
+		now := move
+		now.To = path // it can have been moved again since this move
+		now = now.Updated()
+		now.To = move.To
+		updated[move] = now
 	}
 	return updated
 }

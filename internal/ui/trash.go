@@ -132,7 +132,11 @@ func (m *Model) finishTrash(job *transferJob) {
 // everything deleted from it. Not reading the disk first means that we never
 // stay in a folder that's gone, even if the user stops the load.
 func (m *Model) leaveDeleted(deleted string, before []fs.Entry, gone []string) {
-	left := slices.DeleteFunc(slices.Clone(before), func(e fs.Entry) bool { return slices.Contains(gone, e.Name) })
+	isGone := make(map[string]bool, len(gone)) // there can be very many
+	for _, name := range gone {
+		isGone[name] = true
+	}
+	left := slices.DeleteFunc(slices.Clone(before), func(e fs.Entry) bool { return isGone[e.Name] })
 	m.show(filepath.Dir(deleted), left, "")
 	i := slices.IndexFunc(before, func(e fs.Entry) bool { return e.Name == filepath.Base(deleted) })
 	m.refreshVisible(nearest(before, max(0, i), m.Entries))

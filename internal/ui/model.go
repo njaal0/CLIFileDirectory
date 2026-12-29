@@ -83,6 +83,7 @@ type Model struct {
 	badNames     badNames    // what the prompt for editing them again is about
 	namesFiles   tempFiles   // names being edited
 	clipboard    clipboard
+	pickUps      int          // how many times something was put on the clipboard
 	job          *transferJob // nil unless something is being copied, moved or deleted
 	quitAfterJob bool
 	undo         []undoStep // newest last

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
 )
 
@@ -22,14 +23,22 @@ type editorDoneMsg struct {
 	undo []fs.Moved // the moves that can be undone for this file, see findUndo
 }
 
+// editorSetting returns the user's editor and which variable it's from, if any.
+func editorSetting() (editor, variable string) {
+	for _, name := range []string{"VISUAL", "EDITOR"} {
+		if editor := strings.TrimSpace(os.Getenv(name)); editor != "" {
+			return editor, "$" + name
+		}
+	}
+	return "", ""
+}
+
 // editorCommand returns the user's editor. Like in git, the setting can include
 // options, as in "code --wait". Without one we prefer nano, which shows how to
 // exit it.
 func editorCommand() string {
-	for _, name := range []string{"VISUAL", "EDITOR"} {
-		if editor := strings.TrimSpace(os.Getenv(name)); editor != "" {
-			return editor
-		}
+	if editor, _ := editorSetting(); editor != "" {
+		return editor
 	}
 	if runtime.GOOS == "windows" {
 		return "notepad"
@@ -59,7 +68,7 @@ func (m *Model) edit() tea.Cmd {
 		return nil
 	}
 	dir, path := m.CurrentPath, filepath.Join(m.CurrentPath, e.Name)
-	stat, moves := statFile, m.movesTo(path)
+	stat, steps := statFile, m.undoMoves()
 	t := &task{doing: "opening " + e.Name, left: "stopped opening " + e.Name, drops: true}
 	return m.runTask(t, func() taskResult {
 		info, err := stat(path)
@@ -83,7 +92,7 @@ func (m *Model) edit() tea.Cmd {
 		cmd := editorFor(editorCommand(), path)
 		cmd.Dir = dir
 		cmd.Stdout = os.Stderr // stdout is captured by the shell function
-		undo := findUndo(moves)
+		undo := findUndo(steps, path)
 		return func(waiting bool) tea.Cmd {
 			if !waiting {
 				return nil // an editor opening by itself would be a surprise
@@ -99,7 +108,7 @@ func (m *Model) editorDone(msg editorDoneMsg) tea.Cmd {
 	name := filepath.Base(msg.path)
 	t := &task{doing: "checking " + name, left: "still checking " + name + " in the background"}
 	return m.runTask(t, func() taskResult {
-		updated := updateMoves(msg.undo)
+		updated := updateMoves(msg.undo, msg.path)
 		return func(waiting bool) tea.Cmd {
 			m.updateUndo(updated)
 			if waiting {
@@ -118,7 +127,12 @@ func (m *Model) editorDone(msg editorDoneMsg) tea.Cmd {
 func editorError(err error) error {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 127 { // from sh
-		return fmt.Errorf("can't find the editor %q, check $VISUAL and $EDITOR", editorCommand())
+		_, variable := editorSetting()
+		if variable == "" {
+			variable = "set $EDITOR"
+		}
+		// Short, so that there's room on screen for what comes after it.
+		return fmt.Errorf("can't find the editor %q (%s)", ansi.Truncate(editorCommand(), 20, "…"), variable)
 	}
 	return fmt.Errorf("the editor failed: %w", err)
 }

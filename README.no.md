@@ -111,7 +111,7 @@ Listen oppdateres når du kommer tilbake til terminalvinduet, hvis terminalen st
 `F` finner filer og mapper etter navn, og `T` finner tekst inni filer. Begge søker i mappen du står i og alt under den.
 
 - **Store og små bokstaver:** `T` skiller bare mellom dem hvis du skriver en stor bokstav.
-- **Treff:** `Enter` går til filen. Etter et søk med `T` står forhåndsvisningen på riktig linje, men den viser bare starten av svært lange filer.
+- **Treff:** `Enter` går til filen. Etter et søk med `T` står forhåndsvisningen på riktig linje, men den viser bare starten av svært lange filer. `T` viser høyst 20 linjer per fil og 5000 til sammen.
 - **Filer `T` hopper over:** binærfiler, filer over 10 MB og, på Mac, filer som bare ligger i iCloud.
 - **Utelatt:** Skjulte filer og det Git ignorerer, blir ikke med. Vis skjulte filer med `.` for å ta med begge deler. Innholdet i noen mapper, som `.git` og `node_modules`, blir bare søkt i hvis du starter inni dem.
 

@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -254,11 +255,15 @@ func TestEditingAfterSwappingTwice(t *testing.T) {
 	bulkRenameTo(t, m, "sub\nb\na\n")
 	m.reload("a")
 	path := filepath.Join(dir, "a")
-	moves := m.movesTo(path)
-	if len(moves) != 2 || moves[0].From != moves[1].From {
-		t.Fatalf("moves %+v", moves)
+	for _, step := range m.undo {
+		if !slices.ContainsFunc(step.moves, func(move fs.Moved) bool { return move.To == path }) {
+			t.Fatalf("steps %+v", m.undo)
+		}
 	}
-	same := findUndo(moves)
+	same := findUndo(m.undoMoves(), path)
+	if len(same) != 2 || same[0].From == same[1].From {
+		t.Fatalf("moves %+v", same)
+	}
 
 	// A step that's added while the editor is open doesn't matter.
 	m.undo = append([]undoStep{{kind: undoRename, moves: []fs.Moved{fs.RecordMove(path+"0", path)}}}, m.undo...)
@@ -273,5 +278,80 @@ func TestEditingAfterSwappingTwice(t *testing.T) {
 	undo(t, m)
 	if holds(dir, "a") != "a, edited" || holds(dir, "b") != "b" || len(m.undo) != 0 {
 		t.Errorf("the first swap wasn't undone, msg %q", m.message)
+	}
+}
+
+// replaceFile saves like many editors do, with a new file.
+const replaceFile = `f() { echo edited > "$1.new" && mv "$1.new" "$1"; }; f`
+
+func TestUndoingSeveralRenamesAfterEditorReplacesFile(t *testing.T) {
+	needSh(t)
+	m, dir := newTestModel(t, 1)
+	m.reload("file00.txt")
+	rename(m, "b.txt")
+	rename(m, "c.txt")
+	runEditor(m, replaceFile)
+	undo(t, m)
+	undo(t, m)
+	if holds(dir, "file00.txt") != "edited\n" || len(m.undo) != 0 {
+		t.Errorf("not undone, msg %q", m.message)
+	}
+}
+
+func TestUndoingTwoSwapsAfterEditorReplacesFile(t *testing.T) {
+	needSh(t)
+	m, dir := newTestModel(t, 0)
+	label(dir, "a", "b")
+	m.reload("a")
+	bulkRenameTo(t, m, "sub\nb\na\n")
+	bulkRenameTo(t, m, "sub\nb\na\n")
+	m.reload("a")
+	runEditor(m, replaceFile)
+	undo(t, m)
+	if holds(dir, "a") != "b" || holds(dir, "b") != "edited\n" {
+		t.Errorf("the second swap wasn't undone, msg %q", m.message)
+	}
+	undo(t, m)
+	if holds(dir, "a") != "edited\n" || holds(dir, "b") != "b" || len(m.undo) != 0 {
+		t.Errorf("the first swap wasn't undone, msg %q", m.message)
+	}
+}
+
+// The file is also followed through a rename of the folder it's in.
+func TestUndoAfterEditingInARenamedFolder(t *testing.T) {
+	needSh(t)
+	m, dir := newTestModel(t, 0)
+	sub := filepath.Join(dir, "sub")
+	label(sub, "a")
+	m.navigate(sub, "a")
+	rename(m, "b")
+	m.navigate(dir, "sub")
+	rename(m, "moved")
+	m.navigate(filepath.Join(dir, "moved"), "b")
+	runEditor(m, replaceFile)
+	undo(t, m)
+	undo(t, m)
+	if holds(sub, "a") != "edited\n" {
+		t.Errorf("not undone, msg %q", m.message)
+	}
+}
+
+// Hard links are one file, but an editor only replaces one of them.
+func TestEditingAHardLinkLeavesTheOtherAlone(t *testing.T) {
+	needSh(t)
+	m, dir := newTestModel(t, 0)
+	label(dir, "a")
+	if err := os.Link(filepath.Join(dir, "a"), filepath.Join(dir, "b")); err != nil {
+		t.Skip("hard links not supported:", err)
+	}
+	m.reload("a")
+	rename(m, "x")
+	m.reload("b")
+	rename(m, "y")
+	runEditor(m, replaceFile)
+	undo(t, m)
+	undo(t, m)
+	if holds(dir, "a") != "a" || holds(dir, "b") != "edited\n" {
+		t.Errorf("not undone, msg %q", m.message)
 	}
 }

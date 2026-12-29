@@ -79,6 +79,15 @@ func madeMoves(s TransferStatus) (moves []Moved) {
 	return moves
 }
 
+func swapCase(s string) string {
+	return strings.Map(func(r rune) rune {
+		if 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' {
+			return r ^ 0x20
+		}
+		return r
+	}, s)
+}
+
 var renameCases = []string{
 	"a>x",
 	"a>b b>a",         // swap
@@ -152,7 +161,6 @@ func TestRenameProblemsAreFoundFirst(t *testing.T) {
 
 func TestSimilarNewNames(t *testing.T) {
 	for _, pair := range [][2]string{{"new", "NEW"}, {"bl\u00e5", "bla\u030a"}} {
-		// ø has no other composition, but e with an accent does.
 		dir := filled(t, "a", "b", "caf\u00e9")
 		probe := t.TempDir()
 		write(t, filepath.Join(probe, pair[0]), "")
@@ -426,5 +434,49 @@ func TestRenamesReportListedNames(t *testing.T) {
 		if got := contents(t, dir); !maps.Equal(got, before) {
 			t.Errorf("%q: undone to %q", test, got)
 		}
+	}
+}
+
+// Whether letters like these are the same depends on the disk, so only that can
+// tell. TestSimilarNewNames is for the common ones.
+func TestLettersThatDisksDisagreeOn(t *testing.T) {
+	for _, pair := range [][2]string{{"ß", "SS"}, {"σ", "ς"}, {"s", "ſ"}, {"fi", "\ufb01"}, {"\u13a0", "\uab70"}} {
+		probe := t.TempDir()
+		write(t, filepath.Join(probe, pair[0]), "")
+		same := exists(filepath.Join(probe, pair[1]))
+
+		dir := filled(t, "a", "b")
+		if err := CheckRenames(dir, []string{"a", "b"}, pair[:]); same != (err != nil) {
+			t.Errorf("%+q: same name on disk: %v, but got %v", pair, same, err)
+		}
+		if got := names(t, dir); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("checking left %q", got)
+		}
+
+		// One that's there already, and stays or gets another name.
+		write(t, filepath.Join(dir, pair[0]), pair[0])
+		if err := CheckRenames(dir, []string{"a"}, pair[1:]); same != (err != nil) {
+			t.Errorf("%+q: same name on disk: %v, but got %v", pair, same, err)
+		}
+		s := waitNames(t, StartRenames(dir, []string{"a", pair[0]}, []string{pair[1], "c"}))
+		for _, r := range s.Results {
+			if r.Err != nil {
+				t.Errorf("%+q: %v", pair, r.Err)
+			}
+		}
+		if got := contents(t, dir); got["c"] != pair[0] || got[pair[1]] != "a" {
+			t.Errorf("%+q: got %+q", pair, got)
+		}
+	}
+}
+
+func TestRenameProblemsDoNotShowPaths(t *testing.T) {
+	dir := filled(t, "a")
+	err := CheckRenames(dir, []string{"a"}, []string{strings.Repeat("n", 300)})
+	if err == nil || strings.Contains(err.Error(), "nnn") || strings.Contains(err.Error(), dir) {
+		t.Errorf("got %v", err)
+	}
+	if err := CheckRenames(dir, []string{"gone"}, []string{"x"}); !errors.Is(err, os.ErrNotExist) || strings.Contains(err.Error(), dir) {
+		t.Errorf("got %v", err)
 	}
 }

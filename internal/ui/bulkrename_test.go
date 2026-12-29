@@ -796,3 +796,32 @@ func TestSearchClosesWhenTheFolderIsRenamed(t *testing.T) {
 		in("undone", "sub")
 	}
 }
+
+func TestBulkRenameProblemsFitOnScreen(t *testing.T) {
+	for _, name := range []string{"c.txt", strings.Repeat("c", 200)} {
+		m, dir := newTestModel(t, 0)
+		label(dir, name)
+		m.reload("")
+		editNames(t, m, save("sub\n"+strings.Repeat("n", 300)+"\n"))
+		if m.mode != modeFixNames {
+			t.Fatalf("mode %d, msg %q", m.mode, m.message)
+		}
+		v := ansi.Strip(m.viewFooter(80))
+		if !strings.Contains(v, ": file name too long · e edit again") || ansi.StringWidth(v) > 80 {
+			t.Errorf("got %q", v)
+		}
+	}
+}
+
+func TestLongEditorSettingFitsOnScreen(t *testing.T) {
+	needSh(t)
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", "/"+strings.Repeat("long/", 30)+"editor")
+	m, _ := newTestModel(t, 1)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	editNames(t, m, func(file string) error { return editorFor(editorCommand(), file).Run() })
+	v := ansi.Strip(m.viewStatus(80))
+	if !strings.Contains(v, "can't find the editor") || !strings.Contains(v, "($EDITOR), so nothing was renamed") {
+		t.Errorf("got %q", v)
+	}
+}

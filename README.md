@@ -111,7 +111,7 @@ The list is refreshed when you come back to the terminal window, if the terminal
 `F` finds files and folders by name, and `T` finds text inside files. Both search the folder you're in and everything below it.
 
 - **Upper and lower case:** `T` ignores case unless you type an upper-case letter.
-- **Matches:** `Enter` goes to the file. After a search with `T`, the preview is at the right line, but it only shows the start of very long files.
+- **Matches:** `Enter` goes to the file. After a search with `T`, the preview is at the right line, but it only shows the start of very long files. `T` shows at most 20 lines per file and 5,000 in total.
 - **Files that `T` skips:** binary files, files over 10 MB and, on a Mac, files that are only in iCloud.
 - **Left out:** Hidden files and what Git ignores aren't included. Show hidden files with `.` to include both. What's inside some folders, such as `.git` and `node_modules`, is only searched if you start inside them.
 

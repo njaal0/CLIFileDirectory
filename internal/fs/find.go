@@ -33,8 +33,14 @@ var skipContents = map[string]bool{
 func skipPaths(goos, home string) map[string]bool {
 	switch goos {
 	case "darwin":
-		// Slow, and macOS asks for access to other apps' data.
-		return map[string]bool{filepath.Join(home, "Library"): home != ""}
+		// Library is slow, and macOS asks for access to other apps' data. The
+		// disk with /Users and more is also at data, so all of it is there twice.
+		const data = "/System/Volumes/Data"
+		return map[string]bool{
+			data:                                 true,
+			filepath.Join(home, "Library"):       home != "",
+			filepath.Join(data, home, "Library"): home != "",
+		}
 	case "linux":
 		// Not real files. There are enough of them to crowd out the rest.
 		return map[string]bool{"/proc": true, "/sys": true}

@@ -196,6 +196,10 @@ func (m *Model) namesEdited(msg namesEditedMsg) tea.Cmd {
 			case err != nil:
 				m.clearMessage()
 				m.badNames = b.edited
+				var renameErr *fs.RenameError
+				if errors.As(err, &renameErr) {
+					m.badNames.name = renameErr.Name
+				}
 				m.badNames.problem = shortError(err)
 				m.mode = modeFixNames
 			default:
@@ -213,7 +217,19 @@ type badNames struct {
 	dir     string
 	names   []string // what the items are called now
 	text    string   // the file, just as the user left it
+	name    string   // of the item that problem starts with, if any
 	problem string
+}
+
+// shorten makes the problem fit in width. The item's name is shortened first, as
+// the reason comes after it.
+func (b badNames) shorten(width int) string {
+	problem := b.problem
+	if over := ansi.StringWidth(problem) - width; over > 0 && b.name != "" {
+		name := ansi.Truncate(b.name, max(8, ansi.StringWidth(b.name)-over), "…")
+		problem = name + strings.TrimPrefix(problem, b.name)
+	}
+	return ansi.Truncate(problem, width, "…")
 }
 
 // updateFixNames opens the names again, or drops them.
