@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 )
 
 const transferInterval = 50 * time.Millisecond // how often progress is shown
@@ -178,6 +179,9 @@ func (m *Model) transferProgress() tea.Cmd {
 	if !m.job.status.Done {
 		return transferTick()
 	}
+	if m.loading != nil && !m.quitAfterJob {
+		return transferTick() // finishing reloads the folder, which would stop that load
+	}
 	job := m.job
 	m.job = nil
 	if job.undo != nil {
@@ -287,7 +291,7 @@ func (m *Model) reveal(name string) {
 	if strings.HasPrefix(name, ".") {
 		m.showHidden = true
 	}
-	if !strings.Contains(strings.ToLower(name), strings.ToLower(m.filter)) {
+	if !strings.Contains(paths.Fold(name), paths.Fold(m.filter)) {
 		m.filter = ""
 	}
 	m.reload(name)
@@ -383,9 +387,10 @@ func (m *Model) trash() {
 		}
 	}
 	idx := m.SelectedIdx
-	m.reload("")
-	m.SelectedIdx = idx
-	m.clampScroll()
+	m.loadDir(m.CurrentPath, "", func(bool) {
+		m.SelectedIdx = idx
+		m.clampScroll()
+	})
 
 	msg := "moved " + describe(done) + " to Trash"
 	if len(done) == 0 {

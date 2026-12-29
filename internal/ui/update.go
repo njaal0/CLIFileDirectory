@@ -13,12 +13,22 @@ import (
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := m.handle(msg)
-	// Any message can change the selection or folder, so check both after each.
-	return m, tea.Batch(cmd, m.syncPreview(), m.syncGit())
+	// Any message can change the selection or folder, so check what
+	// depends on them after each.
+	return m, tea.Batch(cmd, m.syncLoad(), m.syncRefresh(), m.syncPreview(), m.syncGit())
 }
 
 func (m *Model) handle(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
+	case dirLoadedMsg:
+		m.dirLoaded(msg)
+
+	case dirRefreshedMsg:
+		m.dirRefreshed(msg)
+
+	case tea.FocusMsg:
+		m.refreshDue = true // files may have changed while the user was away
+
 	case previewLoadedMsg:
 		return m.previewLoaded(msg)
 
@@ -66,6 +76,11 @@ func (m *Model) handle(msg tea.Msg) tea.Cmd {
 				return nil
 			}
 			return tea.Quit
+		}
+
+		if m.loading != nil {
+			m.updateLoading(msg)
+			return nil
 		}
 
 		switch m.mode {
@@ -133,10 +148,11 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 	case "J", "shift+down":
 		m.scrollPreview(previewScroll)
 	case "ctrl+r":
-		m.reload("")
-		if !m.messageErr {
-			m.setInfo("refreshed")
-		}
+		m.loadDir(m.CurrentPath, m.location().selected, func(ok bool) {
+			if ok {
+				m.setInfo("refreshed")
+			}
+		})
 	case "pgup", "ctrl+b":
 		m.moveSelection(-page)
 	case "pgdown", "ctrl+f":
@@ -182,7 +198,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 			m.marks = nil
 		case m.filter != "":
 			m.filter = ""
-			m.reload("")
+			m.refilter()
 		default:
 			m.clipboard = clipboard{}
 		}
@@ -193,7 +209,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 
 	case ".":
 		m.showHidden = !m.showHidden
-		m.reload("")
+		m.refilter()
 		if m.showHidden {
 			m.setInfo("showing hidden files")
 		} else {
@@ -203,7 +219,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) tea.Cmd {
 
 	case "s":
 		m.sortMode = m.sortMode.Next()
-		m.reload("")
+		m.refilter()
 		m.setInfo("sorted by " + m.sortMode.String())
 		m.saveSettings(func(s *state.Settings) { s.Sort = m.sortMode.String() })
 
@@ -272,7 +288,7 @@ func (m *Model) updateSearch(msg tea.KeyMsg) {
 	case tea.KeyEsc:
 		m.mode = modeNormal
 		m.filter = ""
-		m.reload("")
+		m.refilter()
 	case tea.KeyEnter:
 		m.mode = modeNormal
 		if m.filter != "" {

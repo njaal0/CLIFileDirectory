@@ -138,7 +138,7 @@ func (m *Model) finishUndo(job *transferJob) {
 	switch {
 	case here != m.CurrentPath:
 		selected, _ := m.selected()
-		m.loadDir(here, selected.Name)
+		m.loadDir(here, selected.Name, nil)
 	case m.mode == modeNormal && m.location() == job.start &&
 		len(restored) > 0 && filepath.Dir(restored[0]) == m.CurrentPath:
 		m.reveal(filepath.Base(restored[0]))

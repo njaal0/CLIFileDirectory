@@ -2,11 +2,12 @@ package ui
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/njaal0/CLIFileDirectory/internal/fs"
-	"github.com/njaal0/CLIFileDirectory/internal/git"
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 	"github.com/njaal0/CLIFileDirectory/internal/state"
 )
 
@@ -55,6 +56,11 @@ type Model struct {
 
 	back, forward []location
 
+	loadID     int      // identifies the latest load or refresh
+	loading    *dirLoad // nil unless a folder is taking a while to load
+	refreshDue bool     // the current folder should be read again when convenient
+	refreshing string   // the folder being refreshed, if any
+
 	store  *state.Store
 	places state.Places // as last read from store
 	picker picker
@@ -88,12 +94,12 @@ func NewModel(startPath string, store *state.Store) *Model {
 		m.showHidden = settings.ShowHidden
 		m.sortMode = fs.ParseSort(settings.Sort)
 	}
-	m.loadDir(startPath, "")
+	m.loadDir(startPath, "", nil)
 	return m
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.syncPreview(), m.syncGit())
+	return tea.Batch(m.syncLoad(), m.syncPreview(), m.syncGit())
 }
 
 // listHeight is the number of file rows that fit on screen.
@@ -105,27 +111,6 @@ func (m *Model) listHeight() int {
 	return h
 }
 
-// loadDir switches to path and selects the entry named selectName if present.
-// It returns false (leaving the model untouched) if the directory can't be read.
-func (m *Model) loadDir(path, selectName string) bool {
-	entries, err := fs.ListEntries(path)
-	if err != nil {
-		m.setError(err)
-		return false
-	}
-	if path != m.CurrentPath {
-		m.filter = ""
-		m.marks = nil
-		m.git.status = git.Status{}
-	}
-	m.git.stale = true
-	m.CurrentPath = path
-	m.all = entries
-	m.pruneMarks()
-	m.refreshVisible(selectName)
-	return true
-}
-
 // reload re-reads the current directory, keeping (or moving) the selection.
 func (m *Model) reload(selectName string) {
 	if selectName == "" {
@@ -133,35 +118,42 @@ func (m *Model) reload(selectName string) {
 			selectName = e.Name
 		}
 	}
-	m.loadDir(m.CurrentPath, selectName)
+	m.loadDir(m.CurrentPath, selectName, nil)
 }
 
-// refreshVisible recomputes Entries from all, then restores the selection.
-func (m *Model) refreshVisible(selectName string) {
-	q := strings.ToLower(m.filter)
+// filterEntries recomputes Entries from all.
+func (m *Model) filterEntries() {
+	q := paths.Fold(m.filter)
 	visible := make([]fs.Entry, 0, len(m.all))
 	for _, e := range m.all {
 		if !m.showHidden && e.IsHidden() && !(q != "" && strings.HasPrefix(q, ".")) {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(e.Name), q) {
+		if q != "" && !strings.Contains(paths.Fold(e.Name), q) {
 			continue
 		}
 		visible = append(visible, e)
 	}
 	fs.Sort(visible, m.sortMode)
 	m.Entries = visible
+}
+
+// indexOf returns the position of name in Entries, or -1.
+func (m *Model) indexOf(name string) int {
+	return slices.IndexFunc(m.Entries, func(e fs.Entry) bool { return e.Name == name })
+}
+
+// refilter applies a changed filter, sorting or view of hidden files, and
+// stays on the same item.
+func (m *Model) refilter() { m.refreshVisible(m.location().selected) }
+
+// refreshVisible recomputes Entries, then selects the entry named selectName,
+// or the first one.
+func (m *Model) refreshVisible(selectName string) {
+	m.filterEntries()
 	m.invalidatePreview()
 
-	m.SelectedIdx = 0
-	if selectName != "" {
-		for i, e := range visible {
-			if e.Name == selectName {
-				m.SelectedIdx = i
-				break
-			}
-		}
-	}
+	m.SelectedIdx = max(0, m.indexOf(selectName))
 	m.ScrollOffset = 0
 	m.clampScroll()
 	// Keep the selected row roughly centred when jumping into a long list.

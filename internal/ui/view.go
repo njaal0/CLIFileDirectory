@@ -141,7 +141,9 @@ func (m *Model) listLines(width, rows int) []string {
 
 	if len(m.Entries) == 0 {
 		msg := "  empty folder"
-		if m.filter != "" {
+		if m.all == nil && (m.loading != nil || m.refreshing != "") { // the first folder
+			msg = "  loading…"
+		} else if m.filter != "" {
 			msg = "  no matches for “" + paths.Printable(m.filter) + "”"
 		} else if len(m.all) > 0 {
 			msg = "  only hidden files here · press . to show them"
@@ -248,8 +250,10 @@ func (m *Model) highlight(name string, style lipgloss.Style) string {
 	if m.filter == "" {
 		return style.Render(name)
 	}
-	idx := strings.Index(strings.ToLower(name), strings.ToLower(m.filter))
-	end := idx + len(m.filter)
+	name = paths.Compose(name)
+	filter := paths.Fold(m.filter)
+	idx := strings.Index(paths.Fold(name), filter)
+	end := idx + len(filter)
 	if idx < 0 || end > len(name) {
 		return style.Render(name)
 	}
@@ -406,10 +410,13 @@ func (m *Model) viewStatus(width int) string {
 	if message == "" && m.job != nil {
 		message = m.job.progress()
 	}
+	if m.loading != nil {
+		message = m.loading.progress()
+	}
 	right := ""
 	if message != "" {
 		style := infoStyle
-		if m.messageErr {
+		if m.messageErr && m.loading == nil {
 			style = errorStyle
 		}
 		msgW := width - ansi.StringWidth(left) - 2

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Tildify writes the home folder as ~, as shells do. A folder that only starts
@@ -28,6 +30,15 @@ func Printable(s string) string {
 		return r
 	}, s)
 }
+
+// Compose writes letters like å as one character. Files made on a Mac can have
+// it as an a followed by a ring, which looks the same but isn't equal. It's for
+// showing and comparing only: the disk may need the name as it was.
+func Compose(s string) string { return norm.NFC.String(s) }
+
+// Fold prepares text for comparing without regard to case or how letters like
+// å are written.
+func Fold(s string) string { return strings.ToLower(Compose(s)) }
 
 // Display prepares a path for a message: shortened and printable.
 func Display(p string) string { return Printable(Tildify(p)) }

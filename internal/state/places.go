@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/njaal0/CLIFileDirectory/internal/paths"
 )
 
 const maxRecent = 200
@@ -59,7 +61,7 @@ func (p Places) Ranked(now time.Time) []string {
 // jump without asking, so it is strict: every word must appear in the path,
 // and the last one in the folder's own name.
 func (p Places) Match(query string, now time.Time) []string {
-	words := strings.Fields(strings.ToLower(query))
+	words := strings.Fields(paths.Fold(query))
 	if len(words) == 0 {
 		return nil
 	}
@@ -68,7 +70,7 @@ func (p Places) Match(query string, now time.Time) []string {
 	quality := map[string]int{}
 	var out []string
 	for _, path := range p.Ranked(now) {
-		lower := strings.ToLower(path)
+		lower := paths.Fold(path)
 		name := filepath.Base(lower)
 		if !strings.Contains(name, last) ||
 			slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(lower, w) }) {

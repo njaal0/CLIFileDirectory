@@ -139,3 +139,14 @@ func TestSettings(t *testing.T) {
 		t.Errorf("damaged settings shouldn't affect bookmarks: %v", err)
 	}
 }
+
+// Macs can store å as an a followed by a ring.
+func TestMatchDecomposedNames(t *testing.T) {
+	path := "/home/Bla\u030aba\u0308r"
+	p := Places{Bookmarks: []string{path}}
+	for _, query := range []string{"blå", "bla\u030a"} {
+		if got := p.Match(query, now); !slices.Equal(got, []string{path}) {
+			t.Errorf("%q: got %v", query, got)
+		}
+	}
+}
