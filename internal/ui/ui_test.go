@@ -119,7 +119,7 @@ func TestCreateRenameDelete(t *testing.T) {
 
 func TestGoUpSelectsPreviousFolder(t *testing.T) {
 	m, dir := newTestModel(t, 5)
-	m.loadDir(filepath.Join(dir, "sub"), "")
+	m.loadDir(filepath.Join(dir, "sub"), "", nil)
 	m.Update(tea.KeyMsg{Type: tea.KeyLeft})
 	if e, _ := m.selected(); m.CurrentPath != dir || e.Name != "sub" {
 		t.Errorf("path=%s selected=%s", m.CurrentPath, e.Name)

@@ -235,17 +235,19 @@ func (m *Model) openPicked() {
 		dir, name = filepath.Split(item.path)
 		dir = filepath.Clean(dir)
 	}
-	if !m.navigate(dir, name) {
-		return
-	}
-	m.closePicker()
-	if m.filter != "" { // still set if we stayed in the same folder
-		m.filter = ""
-		m.refreshVisible(name)
-	}
-	if e, _ := m.selected(); name != "" && e.Name != name {
-		m.setError(errors.New(name + " no longer exists"))
-	}
+	m.navigateThen(dir, name, func(ok bool) {
+		if !ok {
+			return
+		}
+		m.closePicker()
+		if m.filter != "" { // still set if we stayed in the same folder
+			m.filter = ""
+			m.refreshVisible(name)
+		}
+		if e, _ := m.selected(); name != "" && e.Name != name {
+			m.setError(errors.New(name + " no longer exists"))
+		}
+	})
 }
 
 func (m *Model) forgetPicked() {

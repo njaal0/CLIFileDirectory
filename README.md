@@ -97,6 +97,8 @@ Trykk `?` i programmet for full oversikt.
 
 Sortering og visning av skjulte filer huskes til neste gang.
 
+Listen oppdateres når du kommer tilbake til terminalvinduet, hvis terminalen støtter det. Ellers bruker du `Ctrl+R`. Bruker en disk lang tid på å svare, kan du stoppe med `Esc`.
+
 ### Git-status
 
 I et Git-repo vises endringer ved siden av filnavnet: `M` endret, `A` lagt til, `?` ny og `!` konflikt. En mappe viser den viktigste endringen i den.

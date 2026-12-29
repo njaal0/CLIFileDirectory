@@ -10,16 +10,19 @@ func (m *Model) location() location {
 
 // navigate goes to path like loadDir, and remembers where we were so goBack
 // can return there.
-func (m *Model) navigate(path, selectName string) bool {
+func (m *Model) navigate(path, selectName string) { m.navigateThen(path, selectName, nil) }
+
+func (m *Model) navigateThen(path, selectName string, then func(ok bool)) {
 	from := m.location()
-	if !m.loadDir(path, selectName) {
-		return false
-	}
-	if path != from.path {
-		m.back = append(m.back, from)
-		m.forward = nil
-	}
-	return true
+	m.loadDir(path, selectName, func(ok bool) {
+		if ok && path != from.path {
+			m.back = append(m.back, from)
+			m.forward = nil
+		}
+		if then != nil {
+			then(ok)
+		}
+	})
 }
 
 func (m *Model) goBack()    { m.retrace(&m.back, &m.forward, "nothing to go back to") }
@@ -33,15 +36,26 @@ func (m *Model) retrace(from, to *[]location, empty string) {
 		return
 	}
 	here := m.location()
-	for len(*from) > 0 {
-		last := len(*from) - 1
-		target := (*from)[last]
-		*from = (*from)[:last]
+	var next func()
+	next = func() {
 		// Skipping a folder can leave us with the one we're already in.
-		if target.path != here.path && m.loadDir(target.path, target.selected) {
-			*to = append(*to, here)
-			m.clearMessage() // drop errors from skipped locations
+		for len(*from) > 0 && (*from)[len(*from)-1].path == here.path {
+			*from = (*from)[:len(*from)-1]
+		}
+		if len(*from) == 0 {
 			return
 		}
+		target := (*from)[len(*from)-1]
+		m.loadDir(target.path, target.selected, func(ok bool) {
+			// Not removed until now, so that it's kept if the load is stopped.
+			*from = (*from)[:len(*from)-1]
+			if !ok {
+				next()
+				return
+			}
+			*to = append(*to, here)
+			m.clearMessage() // drop errors from skipped locations
+		})
 	}
+	next()
 }

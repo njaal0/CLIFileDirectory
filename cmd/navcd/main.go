@@ -118,6 +118,7 @@ func runBrowser(store *state.Store, args []string) int {
 		tea.WithInput(os.Stdin),
 		tea.WithOutput(os.Stderr),
 		tea.WithAltScreen(),
+		tea.WithReportFocus(), // to refresh when the user comes back
 	)
 
 	finalModel, err := program.Run()

@@ -179,6 +179,9 @@ func (m *Model) transferProgress() tea.Cmd {
 	if !m.job.status.Done {
 		return transferTick()
 	}
+	if m.loading != nil && !m.quitAfterJob {
+		return transferTick() // finishing reloads the folder, which would stop that load
+	}
 	job := m.job
 	m.job = nil
 	if job.undo != nil {
@@ -384,9 +387,10 @@ func (m *Model) trash() {
 		}
 	}
 	idx := m.SelectedIdx
-	m.reload("")
-	m.SelectedIdx = idx
-	m.clampScroll()
+	m.loadDir(m.CurrentPath, "", func(bool) {
+		m.SelectedIdx = idx
+		m.clampScroll()
+	})
 
 	msg := "moved " + describe(done) + " to Trash"
 	if len(done) == 0 {
